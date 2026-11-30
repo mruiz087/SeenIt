@@ -6982,6 +6982,9 @@ function renderDetailInfo(item) {
                 }).join('') : '<p class="text-sm text-gray-500">No hay recomendaciones disponibles.</p>'}
             </div>
         </div>
+        <div class="tvst-info-section tvst-info-attribution">
+            <p class="tvst-tmdb-attribution-text">${escapeHtml(typeof window.t === 'function' ? window.t('legal.tmdbShort') : 'Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.')}</p>
+        </div>
     `;
 }
 
@@ -7825,7 +7828,7 @@ function renderSettings() {
                     'notificationsEnabled',
                     notifActive,
                     'Notificaciones de estrenos',
-                    'Avisos locales y en segundo plano sin servidores externos.',
+                    'Avisos locales y en segundo plano desde tu navegador sin servidores push ni analíticas.',
                     `toggleNotificationsPreference(${notifActive ? 'false' : 'true'})`,
                 )}
                 ${renderSwitch(

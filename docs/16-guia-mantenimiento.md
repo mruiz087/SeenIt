@@ -26,7 +26,7 @@ Checklist práctico para evolucionar SeenIt sin romper sincronización, proxy TM
 ## Bump de Service Worker
 
 ```text
-sw.js: seenit-static-v0.116  y  seenit-dynamic-v0.116  →  incrementar versión (p. ej. v0.117)
+sw.js: seenit-static-v0.118  y  seenit-dynamic-v0.118  →  incrementar versión (p. ej. v0.119)
 ```
 
 Incluye ficheros nuevos en `STATIC_FILES` si deben estar cacheados en el shell.
@@ -57,7 +57,7 @@ Variables de entorno en `.env` (no commitear): `TMDB_API_KEY`, `GOOGLE_CLIENT_ID
 1. **Drive:** revisa en DevTools → Console logs `[Drive]` / `[App]` y en Application → Local Storage `seenit_drive_token`, `seenit_guest_mode`, `seenit_data__*`.
 2. **IndexedDB:** revisa `seenit_local_db`, `seenit_tmdb_cache_db` y `seenit_notifications_db` (donde `sw.js` lee `schedule`).
 3. **Merge raro:** compara `updatedAt` y `deleted*Ids` entre local y `tv_showtime_data.json` en Drive.
-4. **Notificaciones:** usa el botón **Enviar notificación de prueba** en Ajustes y comprueba en DevTools → Application → Service Workers si el SW activo es `v0.116`+.
+4. **Notificaciones:** usa el botón **Enviar notificación de prueba** en Ajustes y comprueba en DevTools → Application → Service Workers si el SW activo es `v0.118`+.
 
 ---
 

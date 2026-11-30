@@ -41,7 +41,7 @@
 | **SeriesGuide** | App externa cuyo formato oficial de 2 JSON (series y películas) es importable y exportable desde SeenIt |
 | **Shell** | HTML/CSS/JS estáticos cacheados por `sw.js` (sin datos de usuario ni `/api/*`) |
 | **Stale / Sin ver por un tiempo** | Series `watching` sin actividad reciente más allá de `inactivityDays` |
-| **SW bump** | Incrementar `v0.116` → `v0.117` en nombres de caché de `sw.js` |
+| **SW bump** | Incrementar `v0.118` → `v0.119` en nombres de caché de `sw.js` |
 | **Tombstone** | Registro `{ id, deletedAt }` o `{ key, deletedAt }` para que un borrado gane al fusionar |
 | **Wrapped Studio** | Generador Canvas 2D de tarjetas resumen en PNG (`#wrapped-modal`) |
 
@@ -69,7 +69,7 @@
 | `migration-service.js` | Importador y exportador universal (SeenIt, SeriesGuide, Trakt, Letterboxd, IMDb, TV Time, CSV) |
 | `tmdb-service.js` | Cliente TMDB con caché en memoria + IndexedDB (`seenit_tmdb_cache_db`) |
 | `drive-service.js` | OAuth GIS y lectura/escritura de `tv_showtime_data.json` en Google Drive |
-| `sw.js` | Service Worker (`v0.116`): caché del shell, bypass de `/api/*`, `periodicsync` y notificaciones |
+| `sw.js` | Service Worker (`v0.118`): caché del shell, bypass de `/api/*`, `periodicsync` y notificaciones |
 | `styles.css` | Sistema visual `tvst-*`, temas, estilos de póster, acordeones y gráfica |
 | `index.html` | Shell HTML, 5 vistas principales, 11 modales y registro del SW |
 

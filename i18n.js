@@ -66,7 +66,7 @@
             common: {
                 appName: 'SeenIt',
                 appTagline: 'Seguimiento de Series y Películas',
-                appDesc: 'Tu biblioteca personal de series y películas con catálogo TMDB y sincronización privada en Google Drive.',
+                appDesc: 'App gratuita y privada para seguimiento de series y películas en tu dispositivo o Google Drive. Catálogo de TMDB mediante proxy efímero sin base de datos central ni analíticas.',
                 save: 'Guardar',
                 cancel: 'Cancelar',
                 confirm: 'Confirmar',
@@ -115,6 +115,10 @@
                 localBtn: 'Continuar sin cuenta (Modo local)',
                 newTab: 'Abrir en pestaña nueva ↗',
                 hint: 'Tus datos se guardan siempre en tu dispositivo. Google Drive es opcional para respaldar en la nube.',
+                proxyNotice: 'App gratuita sin cuentas centrales ni analíticas (proxy efímero).',
+                tmdbAttribution: 'Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.',
+                privacyLink: 'Privacidad',
+                termsLink: 'Términos de uso',
                 connecting: 'Conectando con Google Drive...',
                 ready: '¡Conexión establecida!',
                 errorOrigin: 'Dominio no autorizado para OAuth en Google Cloud. Puedes usar el modo local o abrir en pestaña nueva.'
@@ -410,9 +414,10 @@
             },
             legal: {
                 title: 'Aviso Legal y Privacidad',
-                p1: 'SeenIt es una aplicación web progresiva independiente. No aloja, almacena ni transmite contenido multimedia.',
-                p2: 'Los metadatos, carteles y valoraciones son proporcionados por The Movie Database (TMDB). Este producto utiliza la API de TMDB pero no está avalado ni certificado por TMDB.',
-                p3: 'Privacidad absoluta: Tus datos de biblioteca solo existen en tu dispositivo y en tu propia carpeta privada de Google Drive.'
+                p1: 'SeenIt es una aplicación web progresiva gratuita y sin ánimo de lucro. No aloja, almacena ni transmite contenido multimedia.',
+                p2: 'Los metadatos, carteles y valoraciones son proporcionados por The Movie Database (TMDB). Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.',
+                p3: 'Privacidad y proxy efímero: Tus datos de biblioteca solo existen en tu dispositivo y en tu carpeta privada de Google Drive. El servidor actúa únicamente como proxy efímero de TMDB sin base de datos central ni analíticas.',
+                tmdbShort: 'Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.'
             }
         },
 
@@ -420,7 +425,7 @@
             common: {
                 appName: 'SeenIt',
                 appTagline: 'Telesail eta Filmen Jarraipena',
-                appDesc: 'Zure telesail eta filmen liburutegi pertsonala TMDB katalogoarekin eta Google Driveko sinkronizazio pribatuarekin.',
+                appDesc: 'Telesailen eta filmen jarraipenerako doako app pribatua. Datu base zentralik eta analitikarik gabe; TMDB katalogoa aldi baterako proxy bidez.',
                 save: 'Gorde',
                 cancel: 'Utzi',
                 confirm: 'Baieztatu',
@@ -469,6 +474,10 @@
                 localBtn: 'Jarraitu konturik gabe (Modu lokala)',
                 newTab: 'Ireki fitxa berrian ↗',
                 hint: 'Zure datuak zure gailuan gordetzen dira beti. Google Drive aukerakoa da hodeian babeskopia egiteko.',
+                proxyNotice: 'Doako appa, kontu zentralik eta analitikarik gabe (proxy iragankorra).',
+                tmdbAttribution: 'Produktu honek TMDB APIa erabiltzen du, baina ez dago TMDBk babestuta edo ziurtatuta.',
+                privacyLink: 'Pribatutasuna',
+                termsLink: 'Erabilera-baldintzak',
                 connecting: 'Google Driverekin konektatzen...',
                 ready: 'Konexioa ezarri da!',
                 errorOrigin: 'Baimenik gabeko domeinua Google Cloud OAuth-en. Erabili modu lokala edo ireki fitxa berrian.'
@@ -764,9 +773,10 @@
             },
             legal: {
                 title: 'Legezko Oharra eta Pribatutasuna',
-                p1: 'SeenIt web aplikazio progresibo independentea da. Ez du eduki multimediarik ostatatzen edo banatzen.',
-                p2: 'Metadatuak, kartelak eta balorazioak The Movie Database (TMDB) zerbitzuak eskaintzen ditu. Produktu honek TMDBren APIa erabiltzen du baina ez dago TMDBk bermatuta.',
-                p3: 'Pribatutasun osoa: Zure liburutegiko datuak zure gailuan eta zure Google Driveko karpeta pribatuan soilik existitzen dira.'
+                p1: 'SeenIt irabazi-asmorik gabeko doako web aplikazio progresiboa da. Ez du eduki multimediarik ostatatzen edo banatzen.',
+                p2: 'Metadatuak, kartelak eta balorazioak The Movie Database (TMDB) zerbitzuak eskaintzen ditu. Produktu honek TMDB APIa erabiltzen du, baina ez dago TMDBk babestuta edo ziurtatuta.',
+                p3: 'Pribatutasuna eta proxy iragankorra: Zure liburutegiko datuak zure gailuan eta Google Drive karpeta pribatuan soilik gordetzen dira; zerbitzaria TMDB proxy iragankor gisa soilik aritzen da, datu-base zentralik eta analitikarik gabe.',
+                tmdbShort: 'Produktu honek TMDB APIa erabiltzen du, baina ez dago TMDBk babestuta edo ziurtatuta.'
             }
         },
 
@@ -774,7 +784,7 @@
             common: {
                 appName: 'SeenIt',
                 appTagline: 'Seguiment de Sèries i Pel·lícules',
-                appDesc: 'La teva biblioteca personal de sèries i pel·lícules amb catàleg TMDB i sincronització privada a Google Drive.',
+                appDesc: 'App gratuïta i privada per al seguiment de sèries i pel·lícules. Catàleg de TMDB mitjançant proxy efímer sense base de dades central ni analítiques.',
                 save: 'Desar',
                 cancel: 'Cancel·lar',
                 confirm: 'Confirmar',
@@ -823,6 +833,10 @@
                 localBtn: 'Continuar sense compte (Mode local)',
                 newTab: 'Obrir en pestanya nova ↗',
                 hint: 'Les teves dades es guarden sempre al teu dispositiu. Google Drive és opcional per a còpies de seguretat al núvol.',
+                proxyNotice: 'App gratuïta sense comptes centrals ni analítiques (proxy efímer).',
+                tmdbAttribution: 'Aquest producte utilitza l’API de TMDB, però no està recolzat ni certificat per TMDB.',
+                privacyLink: 'Privacitat',
+                termsLink: 'Condicions d’ús',
                 connecting: 'Connectant amb Google Drive...',
                 ready: 'Connexió establerta!',
                 errorOrigin: 'Domini no autoritzat a Google Cloud OAuth. Pots utilitzar el mode local o obrir en pestanya nova.'
@@ -1118,9 +1132,10 @@
             },
             legal: {
                 title: 'Avís Legal i Privacitat',
-                p1: 'SeenIt és una aplicació web progressiva independent. No allotja ni distribueix cap contingut multimèdia.',
-                p2: 'Les metadades, cartells i valoracions són facilitades per The Movie Database (TMDB). Aquest producte utilitza l’API de TMDB però no està avalat ni certificat per TMDB.',
-                p3: 'Privacitat absoluta: Les dades de la teva biblioteca només existeixen al teu dispositiu i a la teva carpeta privada de Google Drive.'
+                p1: 'SeenIt és una aplicació web progressiva gratuïta i sense ànim de lucre. No allotja ni distribueix cap contingut multimèdia.',
+                p2: 'Les metadades, cartells i valoracions són facilitades per The Movie Database (TMDB). Aquest producte utilitza l’API de TMDB, però no està recolzat ni certificat per TMDB.',
+                p3: 'Privacitat i proxy efímer: Les dades de la teva biblioteca només existeixen al teu dispositiu i a la teva carpeta privada de Google Drive. El servidor actua només com a proxy efímer de TMDB sense base de dades central ni analítiques.',
+                tmdbShort: 'Aquest producte utilitza l’API de TMDB, però no està recolzat ni certificat per TMDB.'
             }
         },
 
@@ -1128,7 +1143,7 @@
             common: {
                 appName: 'SeenIt',
                 appTagline: 'Seguimento de Series e Películas',
-                appDesc: 'A túa biblioteca persoal de series e películas con catálogo TMDB e sincronización privada en Google Drive.',
+                appDesc: 'App gratuíta e privada para seguimento de series e películas. Catálogo de TMDB mediante proxy efémero sen base de datos central nin analíticas.',
                 save: 'Gardar',
                 cancel: 'Cancelar',
                 confirm: 'Confirmar',
@@ -1177,6 +1192,10 @@
                 localBtn: 'Continuar sen conta (Modo local)',
                 newTab: 'Abrir en nova pestana ↗',
                 hint: 'Os teus datos gárdanse sempre no teu dispositivo. Google Drive é opcional para copias de seguranza na nube.',
+                proxyNotice: 'App gratuíta sen contas centrais nin analíticas (proxy efémero).',
+                tmdbAttribution: 'Este produto utiliza a API de TMDB, pero non está apoiado nin certificado por TMDB.',
+                privacyLink: 'Privacidade',
+                termsLink: 'Termos de uso',
                 connecting: 'Conectando con Google Drive...',
                 ready: 'Conexión establecida!',
                 errorOrigin: 'Dominio non autorizado para OAuth en Google Cloud. Podes usar o modo local ou abrir en nova pestana.'
@@ -1472,9 +1491,10 @@
             },
             legal: {
                 title: 'Aviso Legal e Privacidade',
-                p1: 'SeenIt é unha aplicación web progresiva independente. Non aloxa nin distribúe contidos multimedia.',
-                p2: 'Os metadatos, carteis e valoracións son facilitados por The Movie Database (TMDB). Este produto emprega a API de TMDB pero non está avalado nin certificado por TMDB.',
-                p3: 'Privacidade absoluta: Os datos da túa biblioteca só existen no teu dispositivo e no teu propio cartafol privado de Google Drive.'
+                p1: 'SeenIt é unha aplicación web progresiva gratuíta e sen ánimo de lucro. Non aloxa nin distribúe contidos multimedia.',
+                p2: 'Os metadatos, carteis e valoracións son facilitados por The Movie Database (TMDB). Este produto utiliza a API de TMDB, pero non está apoiado nin certificado por TMDB.',
+                p3: 'Privacidade e proxy efémero: Os datos da túa biblioteca só existen no teu dispositivo e no teu cartafol privado de Google Drive. O servidor actúa unicamente como proxy efémero de TMDB sen base de datos central nin analíticas.',
+                tmdbShort: 'Este produto utiliza a API de TMDB, pero non está apoiado nin certificado por TMDB.'
             }
         },
 
@@ -1482,7 +1502,7 @@
             common: {
                 appName: 'SeenIt',
                 appTagline: 'TV Shows & Movies Tracker',
-                appDesc: 'Your personal TV shows and movies library with TMDB catalog and private Google Drive sync.',
+                appDesc: 'Free, privacy-first TV shows and movies tracker stored on your device or Google Drive. Uses TMDB via an ephemeral proxy with no central database or analytics.',
                 save: 'Save',
                 cancel: 'Cancel',
                 confirm: 'Confirm',
@@ -1531,6 +1551,10 @@
                 localBtn: 'Continue without account (Local mode)',
                 newTab: 'Open in new tab ↗',
                 hint: 'Your data is always stored on your device. Google Drive is optional for cloud backups.',
+                proxyNotice: 'Free app with no central accounts or analytics (ephemeral proxy).',
+                tmdbAttribution: 'This product uses the TMDB API but is not endorsed or certified by TMDB.',
+                privacyLink: 'Privacy',
+                termsLink: 'Terms of use',
                 connecting: 'Connecting to Google Drive...',
                 ready: 'Connection established!',
                 errorOrigin: 'Unauthorized origin for Google Cloud OAuth. You can use local mode or open in a new tab.'
@@ -1826,9 +1850,10 @@
             },
             legal: {
                 title: 'Legal Notice & Privacy',
-                p1: 'SeenIt is an independent progressive web application. It does not host, store, or stream any multimedia content.',
+                p1: 'SeenIt is a free, non-commercial progressive web application. It does not host, store, or stream any multimedia content.',
                 p2: 'Metadata, posters, and ratings are provided by The Movie Database (TMDB). This product uses the TMDB API but is not endorsed or certified by TMDB.',
-                p3: 'Absolute privacy: Your library data exists only on your device and inside your own private Google Drive folder.'
+                p3: 'Privacy & ephemeral proxy: Your library data exists only on your device and inside your private Google Drive folder. The server acts strictly as an ephemeral TMDB proxy with no central database or analytics.',
+                tmdbShort: 'This product uses the TMDB API but is not endorsed or certified by TMDB.'
             }
         }
     };

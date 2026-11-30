@@ -8,6 +8,7 @@
         "includeFiles": [
           "index.html",
           "styles.css",
+          "i18n.js",
           "app.js",
           "migration-service.js",
           "drive-service.js",
@@ -15,7 +16,6 @@
           "manifest.json",
           "sw.js",
           "config.example.js",
-          "ads.txt",
           "icons/**"
         ]
       }

@@ -22,18 +22,18 @@ Este plan adapta [`ANALISIS_VIABILIDAD_Y_COMERCIALIZACION.md`](ANALISIS_VIABILID
 
 ---
 
-## Fase 0 — Cumplimiento No Comercial, Dominio y Limpieza Base
+## Fase 0 — Cumplimiento No Comercial, Dominio y Limpieza Base *(Repo listo; pendiente dominio externo)*
 
 **Objetivo:** Dejar la base técnica y legal alineada al 100% con un proyecto gratuito no comercial antes de abrirlo al público.
 
-1. **Limpieza de restos comerciales en el repo:**
-   - Eliminar `ads.txt` y retirar de `server.js` / `config.example.js` las variables sin uso `CONFIG_ADS_CLIENT_ID`, `CONFIG_ADS_SLOT_ID` y `CONFIG_AFFILIATE_AMAZON_TAG` para garantizar que no haya rastro de monetización frente a TMDB o revisores de Play Store.
-2. **Atribución oficial de TMDB y textos legales reales:**
-   - Confirmar que el aviso oficial de TMDB (*«Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB»*) sea visible en la ficha/Ajustes y en la web pública.
-   - Actualizar `manifest.json` e `index.html` para describir con exactitud el papel del proxy efímero de `server.js` (sin base de datos central ni analíticas invasivas).
-3. **Dominio propio y URLs legales públicas:**
-   - Comprar dominio definitivo (ej. `seenit.app`) detrás de **Cloudflare** (HTTPS estricto + CDN gratuito).
-   - Publicar rutas accesibles sin iniciar sesión (`/privacidad` y `/terminos`), imprescindibles para la verificación de Google OAuth y Google Play Console.
+1. **Limpieza de restos comerciales en el repo (`[x]` Hecho):**
+   - Eliminado `ads.txt` y retiradas de `server.js`, `config.example.js`, `.env.example` y `vercel.json` las variables `CONFIG_ADS_CLIENT_ID`, `CONFIG_ADS_SLOT_ID` y `CONFIG_AFFILIATE_AMAZON_TAG` para garantizar cero rastro de monetización frente a TMDB o revisores de Play Store.
+2. **Atribución oficial de TMDB y textos legales reales (`[x]` Hecho):**
+   - Aviso oficial de TMDB (*«Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB»*) visible en la web pública (`#drive-gate`, 5 idiomas en `i18n.js`), en la ficha de detalle (`Información`), en Ajustes → Legal y en `/privacidad` y `/terminos`.
+   - Actualizados `manifest.json`, `index.html` y `i18n.js` para describir con exactitud el papel del proxy efímero de `server.js` (sin base de datos central ni analíticas invasivas).
+   - Añadidas rutas públicas sin login `/privacidad` y `/terminos` directamente en `server.js` (`sw.js` actualizado a `v0.118`).
+3. **Dominio propio y despliegue externo (`[ ]` Acción tuya fuera del repo):**
+   - Comprar dominio definitivo (ej. `seenit.app`) detrás de **Cloudflare** (HTTPS estricto + CDN gratuito) y apuntarlo a tu servidor Node para que `/privacidad` y `/terminos` queden accesibles públicamente para Google OAuth y Play Console.
 
 ---
 
@@ -123,8 +123,8 @@ Este plan adapta [`ANALISIS_VIABILIDAD_Y_COMERCIALIZACION.md`](ANALISIS_VIABILID
 
 ## Resumen de Acciones Inmediatas (Próximas 2 Semanas)
 
-1. **Limpiar** `ads.txt` y las variables `CONFIG_ADS_*` / `CONFIG_AFFILIATE_AMAZON_TAG` para mantener el código 100% libre de referencias comerciales.
-2. **Asegurar `server.js`** (`helmet`, `express-rate-limit`, CORS restringido a tu dominio y caché persistente para TMDB).
-3. **Definir dominio final** y publicar `/privacidad` y `/terminos` accesibles sin login.
+1. ~~**Limpiar** `ads.txt` y las variables `CONFIG_ADS_*` / `CONFIG_AFFILIATE_AMAZON_TAG`~~ *(Completado en Fase 0, junto con atribución TMDB pública, `manifest.json` y rutas `/privacidad` + `/terminos` en `server.js`)*.
+2. **Registrar dominio final** detrás de Cloudflare apuntando a `server.js` para activar HTTPS y tus URLs legales públicas.
+3. **Asegurar `server.js`** (`helmet`, `express-rate-limit`, CORS restringido a tu dominio y caché persistente para TMDB — **Fase 1**).
 4. **Verificar OAuth (`drive.file`)** en Google Cloud Console.
 5. **Preparar base Capacitor** para adaptar notificaciones locales nativas y Google Sign-In en Android antes de la prueba cerrada de Play Store.

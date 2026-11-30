@@ -2,7 +2,7 @@
 
 **Fecha de análisis:** 30 de noviembre de 2026  
 **Estrategia elegida:** **Aplicación 100% gratuita y sin fines comerciales** (sin anuncios, sin suscripciones Pro, sin enlaces de afiliados ni compras integradas), operando bajo la **licencia gratuita no comercial de la API de TMDB**, con distribución en **dominio web (PWA)** y **Google Play Store (Android)**.  
-**Alcance:** Auditoría integral sobre el código actual (`index.html`, `app.js`, `styles.css`, `server.js`, `tmdb-service.js`, `drive-service.js`, `migration-service.js`, `i18n.js`, `sw.js`, `manifest.json`, `vercel.json`, `ads.txt`).
+**Alcance:** Auditoría integral sobre el código actual (`index.html`, `app.js`, `styles.css`, `server.js`, `tmdb-service.js`, `drive-service.js`, `migration-service.js`, `i18n.js`, `sw.js`, `manifest.json`, `vercel.json`).
 
 ---
 
@@ -15,8 +15,8 @@
 
 No obstante, publicar SeenIt de forma profesional y abierta en **Web** y **Google Play Store** manteniendo la gratuidad exige resolver **cuatro puntos técnicos y legales clave**:
 
-1. **Coherencia no comercial con TMDB:** Mantener la app estrictamente sin publicidad ni cobros (retirar placeholders latentes como `ads.txt`, `CONFIG_ADS_*` y `CONFIG_AFFILIATE_AMAZON_TAG` para evitar malentendidos en revisiones) y respetar la atribución oficial de TMDB.
-2. **Cumplimiento legal y OAuth en producción:** Páginas públicas de privacidad y términos en el dominio web, más **verificación de Google OAuth (`drive.file`)** en Google Cloud para quitar el aviso de app no verificada y el límite de usuarios.
+1. **Coherencia no comercial con TMDB:** Mantener la app estrictamente sin publicidad ni cobros (limpieza de restos comerciales completada en Fase 0: sin `ads.txt`, sin `CONFIG_ADS_*` ni `CONFIG_AFFILIATE_AMAZON_TAG`) y respetar la atribución oficial de TMDB.
+2. **Cumplimiento legal y OAuth en producción:** Publicar en dominio propio con rutas `/privacidad` y `/terminos` ya implementadas en `server.js`, más **verificación de Google OAuth (`drive.file`)** en Google Cloud para quitar el aviso de app no verificada y el límite de usuarios.
 3. **Hardening de arquitectura e infraestructura:** Modularización progresiva de `app.js`, tests automáticos, protección anti-abuso del proxy `/api/tmdb` (*rate limit* + restricción de origen) y caché persistente para no agotar la cuota gratuita de TMDB ni generar costes inesperados de servidor.
 4. **Adaptación real para Android (Google Play Store):** Empaquetado **TWA o Capacitor**, adaptación de **Google Drive OAuth** sin bloqueos de popups, **notificaciones fiables** en segundo plano, prueba cerrada de 14 días y capturas libres de *copyright* en Play Console.
 
@@ -50,13 +50,13 @@ No obstante, publicar SeenIt de forma profesional y abierta en **Web** y **Googl
   * Importación y exportación automática para **SeenIt (JSON)**, **SeriesGuide (2 JSON)**, **Trakt.tv (JSON/CSV)**, **Letterboxd (CSV)**, **IMDb (CSV)**, **TV Time (CSV/JSON)** y **mapeador manual de columnas** para Simkl/Excel/CSV propios.
 * **Internacionalización (`i18n.js` — 2.064 líneas):**
   * Soporte completo en **5 idiomas**: Castellano (`es`), Euskara (`eu`), Català (`ca`), Galego (`gl`) e English (`en`).
-* **PWA y Notificaciones (`sw.js` `v0.116`, `manifest.json`):**
+* **PWA y Notificaciones (`sw.js` `v0.118`, `manifest.json`):**
   * Instalable con iconos `any` y `maskable`, banner de actualización y **notificaciones locales de estrenos programadas desde IndexedDB** mediante Service Worker (`periodicsync` y comprobación al abrir).
 
 ### 2.3. Arquitectura Técnica Actual
-* **Frontend:** HTML5 + CSS3 nativo (`styles.css` — 10.442 líneas con variables de tema) + JS Vanilla (`app.js` — 16.263 líneas). Almacenamiento local en `localStorage` + `IndexedDB` (`seenit_local_db`, `seenit_tmdb_cache_db`, `seenit_notifications_db`).
+* **Frontend:** HTML5 + CSS3 nativo (`styles.css` — con variables de tema) + JS Vanilla (`app.js`). Almacenamiento local en `localStorage` + `IndexedDB` (`seenit_local_db`, `seenit_tmdb_cache_db`, `seenit_notifications_db`).
 * **Sincronización:** Google Identity Services + Google Drive API con scope mínimo `drive.file` (`tv_showtime_data.json`), resolución *Last-Write-Wins*, *tombstones* de borrado y backup local previo al *merge*. Incluye **modo 100% local sin cuenta**.
-* **Backend ligero (`server.js` — 330 líneas, Express):** Sirve estáticos, `/config.js` dinámico, `/api/tmdb/*` (allowlist estricta, *dedup in-flight*, caché LRU de 600 entradas) y `/api/tmdb-image`.
+* **Backend ligero (`server.js` — Express):** Sirve estáticos, `/config.js` dinámico, páginas públicas `/privacidad` y `/terminos`, `/api/tmdb/*` (allowlist estricta, *dedup in-flight*, caché LRU de 600 entradas) y `/api/tmdb-image`.
 
 ---
 
@@ -88,7 +88,7 @@ No obstante, publicar SeenIt de forma profesional y abierta en **Web** y **Googl
 
 | Horizonte | Objetivo Principal | Hitos Clave | Indicadores de Éxito |
 | :--- | :--- | :--- | :--- |
-| **Corto Plazo (Meses 1–3)**<br>Estabilización y Web Pública | Publicar versión estable en dominio HTTPS con coste controlado | Limpieza de hooks comerciales (`ads.txt` / vars ads), `helmet` + `rate-limit` + CORS por dominio, caché persistente TMDB, páginas legales públicas, verificación Google OAuth | 0 errores críticos; caché TMDB >85% hit-rate; OAuth verificado sin aviso |
+| **Corto Plazo (Meses 1–3)**<br>Estabilización y Web Pública | Publicar versión estable en dominio HTTPS con coste controlado | Limpieza no comercial aplicada (`ads.txt` y vars ads retirados + `/privacidad`/`/terminos` en `server.js`), `helmet` + `rate-limit` + CORS por dominio, caché persistente TMDB, verificación Google OAuth | 0 errores críticos; caché TMDB >85% hit-rate; OAuth verificado sin aviso |
 | **Medio Plazo (Meses 4–6)**<br>Notificaciones, Android y Play Store | Experiencia sólida en móvil y entrada en Google Play | Web Push VAPID opcional y/o empaquetado **Capacitor** con notificaciones locales nativas + Google Sign-In nativo para Drive, superar prueba cerrada de 14 días | Notificaciones puntuales en Android con app cerrada; >4,5★ en Play Store |
 | **Largo Plazo (Meses 7–12+)**<br>Comunidad y Consolidación | Mantener calidad con mantenimiento mínimo | Modularización de `app.js` + tests Vitest/Playwright, mejoras de comunidad/idiomas, consumo de servidor estable dentro de presupuestos mínimos | Retención orgánica estable; mantenimiento ágil sin regresiones |
 
@@ -96,10 +96,10 @@ No obstante, publicar SeenIt de forma profesional y abierta en **Web** y **Googl
 
 ## 5. Qué Hace Falta para Llevarla a Nivel Profesional
 
-### 5.1. Limpieza No Comercial y Cumplimiento con TMDB
-* **Eliminar residuos publicitarios/afiliados:** Actualmente existen `ads.txt` y las variables `CONFIG_ADS_CLIENT_ID`, `CONFIG_ADS_SLOT_ID` y `CONFIG_AFFILIATE_AMAZON_TAG` en `server.js` y `config.example.js` (sin uso en `app.js`). Conviene **retirarlos o dejarlos eliminados** para garantizar transparencia total de que la app no tiene fines comerciales y evitar rechazos en revisiones de TMDB o Google Play.
-* **Atribución oficial de TMDB visible y clara:** Mantener el logotipo oficial y el aviso *"This product uses the TMDB API but is not endorsed or certified by TMDB"* tanto en la ficha/acerca de como en la página pública de la web.
-* **Actualizar textos de `manifest.json` e `index.html`:** Aclarar que el servidor actúa únicamente como proxy técnico efímero de TMDB (sin guardar cuentas ni historiales) y reflejar el uso de Web Push si se llega a habilitar.
+### 5.1. Limpieza No Comercial y Cumplimiento con TMDB *(Completado en Fase 0)*
+* **Residuos publicitarios/afiliados eliminados:** Se han retirado `ads.txt` y las variables sin uso `CONFIG_ADS_CLIENT_ID`, `CONFIG_ADS_SLOT_ID` y `CONFIG_AFFILIATE_AMAZON_TAG` de `server.js`, `config.example.js`, `.env.example` y `vercel.json` para garantizar transparencia total frente a TMDB y Google Play.
+* **Atribución oficial de TMDB visible y clara:** El aviso oficial (*«Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.»*) figura en la pantalla pública `#drive-gate`, en la ficha de detalle, en Ajustes → Legal y en `/privacidad` y `/terminos`.
+* **Textos de `manifest.json` e `index.html` actualizados:** Reflejan con exactitud que `server.js` actúa únicamente como proxy técnico efímero de TMDB sin base de datos central ni analíticas.
 
 ### 5.2. Ingeniería, Seguridad e Infraestructura
 * **Proteger `server.js` contra abuso de terceros:**

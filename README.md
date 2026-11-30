@@ -43,8 +43,8 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
 
 ### Técnica e idioma
 - **Multi-idioma (`i18n.js`):** Castellano (`es`), Euskara (`eu`), Català (`ca`), Galego (`gl`) e English (`en`).
-- **PWA instalable (`sw.js` `v0.116`):** caché del shell, banner «Nueva versión disponible» y **notificaciones locales/segundo plano** de estrenos mediante IndexedDB + `periodicsync`.
-- **Servidor Node/Express (`server.js`):** `/config.js` dinámico, proxy `/api/tmdb/*` con caché LRU + *dedup in-flight*, y proxy `/api/tmdb-image` para Canvas Wrapped.
+- **PWA instalable (`sw.js` `v0.118`):** caché del shell, banner «Nueva versión disponible» y **notificaciones locales/segundo plano** de estrenos mediante IndexedDB + `periodicsync`.
+- **Servidor Node/Express (`server.js`):** `/config.js` dinámico, rutas legales públicas (`/privacidad`, `/terminos`), proxy `/api/tmdb/*` con caché LRU + *dedup in-flight*, y proxy `/api/tmdb-image` para Canvas Wrapped.
 
 ---
 
@@ -57,8 +57,8 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
 | `tmdb-service.js` | Cliente TMDB, normalización y caché IndexedDB de temporadas (`seenit_tmdb_cache_db`) |
 | `drive-service.js` | Auth Google Identity Services + Drive API (`drive.file` → `tv_showtime_data.json`) |
 | `migration-service.js` | Importador y exportador universal multi-plataforma |
-| `server.js` (Express) | Estáticos, `/config.js`, `/api/tmdb/*` y `/api/tmdb-image` |
-| `sw.js` + `manifest.json` | Service Worker (`v0.116`), caché shell y notificaciones locales |
+| `server.js` (Express) | Estáticos, `/config.js`, `/privacidad`, `/terminos`, `/api/tmdb/*` y `/api/tmdb-image` |
+| `sw.js` + `manifest.json` | Service Worker (`v0.118`), caché shell y notificaciones locales |
 
 ---
 

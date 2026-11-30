@@ -1,7 +1,7 @@
 {
   "name": "SeenIt - Seguimiento de Series y Películas",
   "short_name": "SeenIt",
-  "description": "App privada para seguimiento de series y películas. 100% privada, sin servidores externos.",
+  "description": "App gratuita y privada para seguimiento de series y películas en tu dispositivo o Google Drive. Catálogo de TMDB mediante proxy efímero sin base de datos central ni analíticas.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#000000",

@@ -11,7 +11,7 @@ SeenIt es una PWA instalable (`manifest.json` + `icons/` + `sw.js`). El Service 
 1. **Caché del shell** para arranques instantáneos y uso offline parcial (la biblioteca sigue persistida en `localStorage` + `IndexedDB` + Drive opcional).
 2. **Notificaciones PWA locales y en segundo plano** de estrenos de episodios y películas sin necesidad de servidor push externo (VAPID).
 
-Versión actual de cachés: **`seenit-static-v0.116`** / **`seenit-dynamic-v0.116`**.
+Versión actual de cachés: **`seenit-static-v0.118`** / **`seenit-dynamic-v0.118`**.
 
 ---
 
@@ -71,7 +71,7 @@ Al no existir base de datos central de usuarios ni servidor push VAPID, las noti
 ## Cómo publicar un cambio de front (bump)
 
 1. Edita HTML/CSS/JS.
-2. En `sw.js`, incrementa el sufijo de versión (p. ej. `v0.116` → `v0.117`) en **ambas** constantes `STATIC_CACHE` y `DYNAMIC_CACHE`.
+2. En `sw.js`, incrementa el sufijo de versión (p. ej. `v0.118` → `v0.119`) en **ambas** constantes `STATIC_CACHE` y `DYNAMIC_CACHE`.
 3. Si añades nuevos archivos al shell, agrégalos a `STATIC_FILES`.
 4. Despliega y verifica que aparezca el banner de actualización al recargar una sesión instalada.
 

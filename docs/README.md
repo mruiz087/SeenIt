@@ -54,7 +54,7 @@ flowchart TB
     GD["Google Drive (opcional)\ntv_showtime_data.json"]
   end
   subgraph PWA["PWA"]
-    SW["sw.js (v0.116)"]
+    SW["sw.js (v0.118)"]
     MF["manifest.json"]
   end
   HTML --> I18N
@@ -89,11 +89,11 @@ flowchart TB
 | 09 | [Perfil, listas, favoritos y logros](09-perfil-listas-favoritos.md) | Biblioteca, listas, selector «¿Qué vemos?», logros, Wrapped |
 | 10 | [Ficha detalle](10-ficha-detalle.md) | Hero, tráiler, nota, crítica, gráfica de episodios SVG sticky, episodios |
 | 11 | [Import / export y migración](11-import-export-tvtime.md) | `migration-service.js`: SeenIt, SeriesGuide, Trakt, Letterboxd, IMDb, TV Time, CSV |
-| 12 | [PWA / Service Worker](12-pwa-service-worker.md) | Caché `v0.116`, notificaciones PWA locales/segundo plano, banner update |
+| 12 | [PWA / Service Worker](12-pwa-service-worker.md) | Caché `v0.118`, notificaciones PWA locales/segundo plano, banner update |
 | 13 | [UI / CSS](13-ui-css-convenciones.md) | Variables `--tvst-*`, temas desbloqueables, sticky, gráfica `.tvst-epchart-*` |
 | 14 | [API global `window`](14-api-global-window.md) | `window.App`, `window.I18n`, `SeenItMigration`, handlers onclick |
 | 15 | [Decisiones e historial](15-decisiones-y-historial.md) | Producto / técnica (incl. gráfica SVG, i18n, Drive opcional) |
-| 16 | [Guía de mantenimiento](16-guia-mantenimiento.md) | Features, SW `v0.116`, sync, deploy, traps |
+| 16 | [Guía de mantenimiento](16-guia-mantenimiento.md) | Features, SW `v0.118`, sync, deploy, traps |
 | 17 | [Glosario](17-glosario.md) | LWW, tombstone, flatrate, continueBoost, Selector, Wrapped, epchart… |
 
 ### Documentos de estrategia y publicación

@@ -2320,6 +2320,19 @@ textarea:focus-visible {
     font-variant-numeric: tabular-nums;
 }
 
+.tvst-info-attribution {
+    margin-bottom: 0.25rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--tvst-border);
+}
+
+.tvst-tmdb-attribution-text {
+    margin: 0;
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--tvst-subtle);
+}
+
 /* ── Movies pending filters ── */
 .tvst-movies-filters {
     margin: 0 -1rem;
@@ -3460,12 +3473,13 @@ textarea:focus-visible {
     inset: 0;
     z-index: 100;
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     background:
-        radial-gradient(circle at 50% 25%, rgba(250, 204, 21, 0.1), transparent 55%),
+        radial-gradient(circle at 50% 20%, rgba(250, 204, 21, 0.1), transparent 55%),
         var(--tvst-bg);
-    padding: 1.5rem;
+    padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
 }
 
 .tvst-drive-gate.hidden {
@@ -3475,52 +3489,56 @@ textarea:focus-visible {
 .tvst-drive-gate-card {
     width: 100%;
     max-width: 24rem;
+    margin: auto;
     text-align: center;
     background: var(--tvst-surface);
     border: 1px solid var(--tvst-border-strong);
     border-radius: 1.25rem;
-    padding: 2rem 1.75rem 1.75rem;
+    padding: 1.5rem 1.2rem 1.25rem;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+}
+
+@media (min-width: 480px) {
+    .tvst-drive-gate {
+        padding: 1.5rem;
+    }
+
+    .tvst-drive-gate-card {
+        padding: 2rem 1.75rem 1.65rem;
+    }
 }
 
 .tvst-drive-gate-brand {
     display: flex;
     justify-content: center;
-    margin-bottom: 1rem;
+    margin-bottom: 0.85rem;
 }
 
 .tvst-drive-gate-logo {
-    width: 3.75rem;
-    height: 3.75rem;
-    border-radius: 0.95rem;
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: 0.9rem;
     box-shadow: 0 10px 28px rgba(250, 204, 21, 0.16);
 }
 
 .tvst-drive-gate-title {
-    font-size: 1.85rem;
+    font-size: 1.8rem;
     font-weight: 800;
     letter-spacing: -0.02em;
-    margin: 0 0 0.6rem;
+    margin: 0 0 0.75rem;
     color: #fff;
-}
-
-.tvst-drive-gate-text {
-    color: var(--tvst-muted);
-    font-size: 0.9rem;
-    line-height: 1.5;
-    margin: 0 0 1.25rem;
 }
 
 .tvst-drive-gate-error {
     color: #f87171;
     font-size: 0.82rem;
-    margin: 0 0 0.85rem;
+    margin: 0 0 0.8rem;
 }
 
 .tvst-drive-gate-status {
     color: var(--tvst-accent);
     font-size: 0.82rem;
-    margin: 0 0 0.85rem;
+    margin: 0 0 0.8rem;
 }
 
 .tvst-drive-gate-status.hidden,
@@ -3530,17 +3548,84 @@ textarea:focus-visible {
 
 .tvst-drive-gate-origin {
     font-family: var(--tvst-font-mono);
-    font-size: 0.68rem;
+    font-size: 0.65rem;
+    line-height: 1.4;
     color: var(--tvst-subtle);
-    margin: 0 0 1.1rem;
-    word-break: break-all;
+    margin: 0 0 1rem;
+    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .tvst-drive-gate-hint {
-    margin: 1rem 0 0;
-    font-size: 0.74rem;
+    margin: 0.9rem 0 0;
+    font-size: 0.75rem;
     color: var(--tvst-subtle);
     line-height: 1.45;
+}
+
+.tvst-drive-gate-legal {
+    margin-top: 0.9rem;
+    padding: 0.75rem 0.85rem;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--tvst-border);
+    border-radius: 0.75rem;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.tvst-drive-gate-tmdb {
+    margin: 0;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    color: var(--tvst-muted);
+    font-weight: 500;
+}
+
+.tvst-drive-gate-badge {
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 0.35rem;
+    padding: 0.1rem 0.38rem;
+    border-radius: 0.3rem;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--tvst-border-strong);
+    color: #fff;
+    font-family: var(--tvst-font-mono);
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+.tvst-drive-gate-proxy {
+    margin: 0;
+    font-size: 0.7rem;
+    line-height: 1.45;
+    color: var(--tvst-subtle);
+}
+
+.tvst-drive-gate-links {
+    margin: 0.15rem 0 0;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--tvst-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    font-size: 0.73rem;
+    color: var(--tvst-subtle);
+}
+
+.tvst-drive-gate-links a {
+    color: var(--tvst-muted);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    padding: 0.1rem 0.25rem;
+}
+
+.tvst-drive-gate-links a:hover {
+    color: var(--tvst-text);
 }
 
 .tvst-drive-gate-newtab {

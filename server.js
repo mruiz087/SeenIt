@@ -109,9 +109,6 @@ function readLocalConfigFallbacks() {
         return {
             tmdbKey: extract('CONFIG_TMDB_API_KEY'),
             googleClientId: extract('CONFIG_GOOGLE_CLIENT_ID'),
-            adsClientId: extract('CONFIG_ADS_CLIENT_ID'),
-            adsSlotId: extract('CONFIG_ADS_SLOT_ID'),
-            amazonAffiliateTag: extract('CONFIG_AFFILIATE_AMAZON_TAG'),
         };
     } catch (_) {
         return {};
@@ -122,17 +119,11 @@ function getServerConfig() {
     const fallback = readLocalConfigFallbacks();
     const rawTmdb = String(process.env.TMDB_API_KEY || fallback.tmdbKey || '').trim();
     const rawGoogleClientId = String(process.env.GOOGLE_CLIENT_ID || fallback.googleClientId || '').trim();
-    const rawAdsClientId = String(process.env.ADS_CLIENT_ID || fallback.adsClientId || '').trim();
-    const rawAdsSlotId = String(process.env.ADS_SLOT_ID || fallback.adsSlotId || '').trim();
-    const rawAmazonTag = String(process.env.AFFILIATE_AMAZON_TAG || fallback.amazonAffiliateTag || '').trim();
 
     const tmdbKey = rawTmdb && !rawTmdb.includes('tu_api_key') ? rawTmdb : '';
     const googleClientId = rawGoogleClientId && !rawGoogleClientId.includes('tu_client_id') ? rawGoogleClientId : '';
-    const adsClientId = rawAdsClientId && !rawAdsClientId.includes('pub-XXXX') ? rawAdsClientId : '';
-    const adsSlotId = rawAdsSlotId;
-    const amazonAffiliateTag = rawAmazonTag;
 
-    return { tmdbKey, googleClientId, adsClientId, adsSlotId, amazonAffiliateTag };
+    return { tmdbKey, googleClientId };
 }
 
 app.use((req, res, next) => {
@@ -166,16 +157,13 @@ app.use((req, res, next) => {
 });
 
 app.get('/config.js', (req, res) => {
-    const { tmdbKey, googleClientId, adsClientId, adsSlotId, amazonAffiliateTag } = getServerConfig();
+    const { tmdbKey, googleClientId } = getServerConfig();
     res.type('application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     const payload = [
         'const CONFIG_TMDB_PROXY = true;',
         `const CONFIG_TMDB_CONFIGURED = ${JSON.stringify(Boolean(tmdbKey))};`,
         `const CONFIG_GOOGLE_CLIENT_ID = ${JSON.stringify(googleClientId)};`,
-        `const CONFIG_ADS_CLIENT_ID = ${JSON.stringify(adsClientId)};`,
-        `const CONFIG_ADS_SLOT_ID = ${JSON.stringify(adsSlotId)};`,
-        `const CONFIG_AFFILIATE_AMAZON_TAG = ${JSON.stringify(amazonAffiliateTag)};`,
     ].join('\n');
     return res.send(payload);
 });
@@ -313,6 +301,181 @@ app.get('/api/tmdb-image', async (req, res) => {
     } finally {
         clearTimeout(timer);
     }
+});
+
+function renderPublicLegalPage({ title, heading, subtitle, sections }) {
+    const sectionsHtml = sections.map((section) => `
+        <section class="card">
+            <h2>${section.title}</h2>
+            ${section.paragraphs.map((p) => `<p>${p}</p>`).join('')}
+        </section>
+    `).join('');
+
+    return `<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${title} · SeenIt</title>
+    <meta name="description" content="${subtitle}">
+    <meta name="theme-color" content="#070709">
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: #070709;
+            color: #f4f4f5;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            line-height: 1.6;
+            padding: 2rem 1rem 3rem;
+        }
+        main { max-width: 740px; margin: 0 auto; }
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            margin-bottom: 1.75rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.6rem;
+            color: #fff;
+            text-decoration: none;
+            font-weight: 800;
+            font-size: 1.05rem;
+        }
+        .brand img { width: 28px; height: 28px; border-radius: 6px; }
+        .nav { display: flex; gap: 1rem; font-size: 0.875rem; }
+        .nav a { color: #a1a1aa; text-decoration: none; }
+        .nav a:hover, .nav a.active { color: #facc15; }
+        h1 { font-size: 1.65rem; margin: 0 0 0.45rem; letter-spacing: -0.02em; }
+        .subtitle { color: #a1a1aa; margin: 0 0 1.75rem; font-size: 0.95rem; }
+        .card {
+            background: #111115;
+            border: 1px solid rgba(255,255,255,0.09);
+            border-radius: 0.9rem;
+            padding: 1.15rem 1.25rem;
+            margin-bottom: 1rem;
+        }
+        .card h2 { font-size: 1rem; margin: 0 0 0.55rem; color: #fff; }
+        .card p { margin: 0 0 0.55rem; color: #d4d4d8; font-size: 0.92rem; }
+        .card p:last-child { margin-bottom: 0; }
+        code {
+            background: rgba(255,255,255,0.08);
+            padding: 0.1rem 0.35rem;
+            border-radius: 0.3rem;
+            font-size: 0.85em;
+        }
+        footer {
+            margin-top: 2rem;
+            padding-top: 1rem;
+            border-top: 1px solid rgba(255,255,255,0.08);
+            color: #71717a;
+            font-size: 0.82rem;
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <header class="topbar">
+            <a href="/" class="brand"><img src="/icons/icon.svg" alt=""><span>SeenIt</span></a>
+            <nav class="nav" aria-label="Navegación legal">
+                <a href="/privacidad" class="${title === 'Política de Privacidad' ? 'active' : ''}">Privacidad</a>
+                <a href="/terminos" class="${title === 'Términos de Uso' ? 'active' : ''}">Términos</a>
+                <a href="/">Volver a la app</a>
+            </nav>
+        </header>
+        <h1>${heading}</h1>
+        <p class="subtitle">${subtitle}</p>
+        ${sectionsHtml}
+        <footer>Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.</footer>
+    </main>
+</body>
+</html>`;
+}
+
+app.get(['/privacidad', '/privacidad.html'], (req, res) => {
+    res.type('text/html; charset=utf-8');
+    res.send(renderPublicLegalPage({
+        title: 'Política de Privacidad',
+        heading: 'Política de Privacidad',
+        subtitle: 'SeenIt es una aplicación gratuita y sin ánimo de lucro diseñada para proteger tu privacidad sin cuentas centrales ni analíticas.',
+        sections: [
+            {
+                title: '1. Almacenamiento local en tu dispositivo',
+                paragraphs: [
+                    'Tus series, películas, episodios vistos, puntuaciones, reseñas, listas personalizadas, preferencias y logros se almacenan localmente en tu navegador (<code>localStorage</code> e <code>IndexedDB</code>).',
+                    'No existe registro obligatorio ni base de datos central de usuarios en nuestros servidores.',
+                ],
+            },
+            {
+                title: '2. Sincronización opcional con Google Drive (drive.file)',
+                paragraphs: [
+                    'Si decides conectar tu cuenta de Google, SeenIt solicita únicamente el permiso restringido <code>https://www.googleapis.com/auth/drive.file</code> para crear, leer y actualizar su propio archivo de respaldo (<code>tv_showtime_data.json</code>) dentro de tu Google Drive personal.',
+                    'SeenIt no tiene acceso al resto de tus archivos de Google Drive, no vende ni comparte tus datos y puedes revocar o desconectar la sesión en cualquier momento desde Ajustes.',
+                ],
+            },
+            {
+                title: '3. Proxy efímero de TMDB e imágenes (server.js)',
+                paragraphs: [
+                    'Para consultar fichas técnicas, calendarios de emisión, reparto y generar imágenes del resumen Wrapped sin exponer credenciales en el navegador, las peticiones al catálogo público de The Movie Database (TMDB) pasan de forma efímera por el proxy <code>server.js</code>.',
+                    'El servidor solo aplica caché temporal en memoria sobre respuestas públicas del catálogo de TMDB y no guarda historiales de usuario, perfiles, cookies publicitarias ni herramientas de analítica o seguimiento.',
+                ],
+            },
+            {
+                title: '4. Notificaciones y contenido multimedia de terceros',
+                paragraphs: [
+                    'Las notificaciones de estrenos se programan localmente en tu dispositivo mediante el Service Worker sin servidores push externos ni perfilado.',
+                    'Al pulsar «Ver tráiler» en una ficha se carga bajo demanda un reproductor incrustado de YouTube sujeto a las condiciones de Google/YouTube.',
+                ],
+            },
+            {
+                title: '5. Portabilidad y borrado',
+                paragraphs: [
+                    'Puedes exportar toda tu biblioteca en JSON o CSV y eliminar todos tus datos locales (y el archivo sincronizado en Drive si está conectado) en cualquier momento desde Ajustes.',
+                ],
+            },
+        ],
+    }));
+});
+
+app.get(['/terminos', '/terminos.html'], (req, res) => {
+    res.type('text/html; charset=utf-8');
+    res.send(renderPublicLegalPage({
+        title: 'Términos de Uso',
+        heading: 'Términos de Uso y Atribución',
+        subtitle: 'Condiciones de uso de SeenIt como herramienta gratuita y no comercial de organización audiovisual.',
+        sections: [
+            {
+                title: '1. Proyecto gratuito y no comercial',
+                paragraphs: [
+                    'SeenIt se ofrece de forma 100% gratuita, sin publicidad, sin enlaces de afiliación y sin compras ni suscripciones integradas.',
+                    'La aplicación no aloja, reproduce ni distribuye películas, series ni archivos multimedia protegidos por derechos de autor.',
+                ],
+            },
+            {
+                title: '2. Atribución oficial de TMDB',
+                paragraphs: [
+                    'Las fichas, sinopsis, imágenes, valoraciones comunitarias, reparto y disponibilidad orientativa por país proceden de The Movie Database (TMDB).',
+                    '<strong>Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.</strong>',
+                ],
+            },
+            {
+                title: '3. Propiedad de los datos del usuario',
+                paragraphs: [
+                    'El usuario conserva la propiedad y el control completos sobre su biblioteca y copias de seguridad locales o en Google Drive.',
+                    'Dado que el modo local depende del almacenamiento del navegador, se recomienda conectar Google Drive o realizar exportaciones periódicas desde Ajustes.',
+                ],
+            },
+        ],
+    }));
 });
 
 app.use(express.static(ROOT_DIR, {

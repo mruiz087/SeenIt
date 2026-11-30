@@ -6,8 +6,8 @@
  * - APIs externas: red directa
  */
 
-const STATIC_CACHE = 'seenit-static-v0.116';
-const DYNAMIC_CACHE = 'seenit-dynamic-v0.116';
+const STATIC_CACHE = 'seenit-static-v0.118';
+const DYNAMIC_CACHE = 'seenit-dynamic-v0.118';
 
 const STATIC_FILES = [
     './',

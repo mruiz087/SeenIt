@@ -65,7 +65,6 @@ Servida dinámicamente por `server.js` (no versionar claves reales en git):
 - `CONFIG_TMDB_PROXY` (`true` cuando pasa por `/api/tmdb`)
 - `CONFIG_TMDB_CONFIGURED` (`boolean`)
 - `CONFIG_GOOGLE_CLIENT_ID` (`string`)
-- `CONFIG_ADS_CLIENT_ID` / `CONFIG_ADS_SLOT_ID` / `CONFIG_AFFILIATE_AMAZON_TAG` (opcionales, actualmente sin uso activo en UI)
 
 ---
 
