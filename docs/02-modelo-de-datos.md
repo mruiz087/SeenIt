@@ -110,12 +110,13 @@ Normalizados por `normalizeStatus` (acepta aliases legacy):
 
 **Importante:** al añadir desde búsqueda/detalle, la serie empieza en `pending` (no `watching`). Al marcar un episodio suele pasar a `watching`.
 
-### IDs de episodio
+### IDs de episodio y caché de notas
 
 Formato canónico: **`S01E01`** (temporada y episodio con padding de 2+ dígitos).
 
-- Se usan en `capitulos_vistos`, `capitulos_saltados`, `capitulos_vistos_fecha`, toggles y timelines.
+- Se usan en `capitulos_vistos`, `capitulos_saltados`, `capitulos_vistos_fecha`, toggles, gráfica por episodios y timelines.
 - Especiales: temporada `0` → `S00E…`.
+- En `tmdb-service.js`, los episodios normalizados de temporada (`slimSeasonPayload`) conservan `vote_average` y `vote_count` sin guardar un `id` numérico que colisione con `SxxExx`.
 
 ---
 
@@ -150,7 +151,9 @@ Formato canónico: **`S01E01`** (temporada y episodio con padding de 2+ dígitos
 ```
 
 ### Preferencias (`DEFAULT_PREFERENCES`)
-Incluyen: `startTab`, `spoilerFree`, `includeSpecials`, `inactivityDays` (7/14/30/60), `previousEpisodesRule` (`ask`/`always`/`never`), `showMoviePosterTitles`, `showMoviePosterRatings`, `providerCountry` (`ES`/`MX`/`AR`/`CO`/`CL`/`US`), `mySubscriptions`, `showTrailers`, `showUpcomingMiniCalendar`, `notificationsEnabled`, `notifyEpisodeReleases`, `notifyMovieReleases`, `notifyHour`, `gamificationEnabled`, `gamificationTheme`, `posterStyle`, `celebrationEffects`, `updatedAt`.
+Incluyen: `startTab`, `spoilerFree`, `includeSpecials`, `inactivityDays` (`7`/`14`/`30`/`60`), `previousEpisodesRule` (`'ask'`/`'always'`/`'never'`), `showMoviePosterTitles`, `showMoviePosterRatings`, `providerCountry` (`ES`/`MX`/`AR`/`CO`/`CL`/`US`), `mySubscriptions`, `showTrailers`, `showUpcomingMiniCalendar`, `notificationsEnabled`, `notifyEpisodeReleases`, `notifyMovieReleases`, `notifyHour`, `gamificationEnabled`, `gamificationTheme`, `posterStyle`, `celebrationEffects`, `episodeRatingsChartDisplay` (`'collapsed'` | `'expanded'` | `'hidden'`), `updatedAt`.
+
+*(El idioma de interfaz se persiste de forma independiente en `seenit_lang_v1` mediante `i18n.js`.)*
 
 ---
 

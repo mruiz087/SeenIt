@@ -59,7 +59,7 @@ Cuando una serie `completed` detecta **temporada nueva** en TMDB (`refreshComple
 
 - **Episodios saltados:** un episodio incluido en `show.capitulos_saltados` no cuenta como pendiente ni bloquea completar la serie (`toggleEpisodeSkipped`, `toggleSeasonSkipped`).
 - **Especiales (Temporada 0):** controlados por `preferences.includeSpecials` (`false` por defecto). Si están desactivados, se excluyen del progreso y del timeline.
-- **Episodios anteriores:** `preferences.previousEpisodesRule` (`ask` | `always_mark` | `never`) determina qué ocurre al marcar un episodio posterior con anteriores sin ver.
+- **Episodios anteriores:** `preferences.previousEpisodesRule` (`'ask'` | `'always'` | `'never'`) determina qué ocurre al marcar un episodio posterior con anteriores sin ver.
 
 ---
 

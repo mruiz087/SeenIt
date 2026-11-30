@@ -33,12 +33,21 @@ Sacar **Ajustes** de Perfil a su propia pestaña en el nav inferior deja 4 subpe
 ### Selector compacto con modal de resultado (`#selector-winner-modal`)
 En **Perfil → Selector**, la configuración (filtros, buscador y candidatas) va arriba y al pulsar **Elegir al azar** se abre un modal dedicado (`#selector-winner-modal`) en lugar de un toast efímero o tarjeta gigante fija, permitiendo abrir ficha, volver a girar o descartar en un toque.
 
+### Gráfica SVG de calificaciones por episodio (colapsada por defecto + cabecera sticky)
+Sustituye al antiguo heatmap mediante SVG propio (sin librerías externas) para controlar bandas delimitadoras de temporadas en «Todas», eje Y fijo `0–10` con scroll horizontal, resaltado verde/rojo de mejor y peor episodio, cabecera `sticky` bajo `#detail-tabs` cuando está expandida y estado inicial colapsado configurable en Ajustes (`episodeRatingsChartDisplay`). Al activar **Modo sin spoilers**, los episodios no vistos ni saltados desconectan la curva y quedan planos en la base neutra para no filtrar picos o caídas futuras; además se permite abrir el modal de episodio aunque la serie aún no esté en biblioteca.
+
+### Internacionalización nativa en 5 idiomas (`i18n.js`)
+Diccionarios sin dependencias externas para **Castellano**, **Euskara**, **Català**, **Galego** e **English**, cargados en `<head>` con detección/persistencia en `seenit_lang_v1` y adaptación automática del parámetro `language` hacia TMDB.
+
 ---
 
 ## Técnica
 
 ### Proxy TMDB en `server.js` + `/api/tmdb-image`
 Mover las peticiones TMDB a `server.js` (`/api/tmdb/*`) evita exponer `TMDB_API_KEY` en el cliente, añade caché LRU en servidor (600 entradas) y deduplicación *in-flight*. `/api/tmdb-image` sirve imágenes TMDB con CORS abierto para que **Wrapped Studio** pueda dibujar pósters y backdrops en Canvas 2D sin *tainted canvas*.
+
+### Rehidratación automática de temporadas sin notas (`requireRatings`)
+Como cachés anteriores de IndexedDB recortaban los episodios sin guardar `vote_average` / `vote_count`, `seasonPayloadHasRatings` detecta entradas incompletas al desplegar la gráfica y `getSeasonsBatch` refresca únicamente esas temporadas desde TMDB manteniendo el formato canónico `SxxExx` (eliminando la colisión previa del `id` numérico de TMDB).
 
 ### Drive opcional (`continueWithoutDrive`) + IndexedDB
 Permitir entrar sin cuenta de Google reduce la fricción inicial (y evita bloqueos si falta configurar OAuth). `localStorage` mantiene el arranque síncrono y `IndexedDB` (`seenit_local_db` + `seenit_tmdb_cache_db`) evita alcanzar el límite de ~5 MB de `localStorage` en bibliotecas grandes.

@@ -66,12 +66,13 @@ En Ajustes, las subpestañas **Funcionamiento** (`guide`) y **Legal y datos** (`
 
 ## Sticky chrome y medición
 
-`syncMobileChromeHeights()` mide el subnav activo, tabs de perfil y bottom nav, escribiendo en `:root`:
+`syncMobileChromeHeights()` mide el subnav activo, tabs de perfil, bottom nav y las pestañas del modal de detalle (`#detail-tabs` cuando son visibles), escribiendo en `:root`:
 - `--tvst-subnav-h`
 - `--tvst-profile-tabs-h`
 - `--tvst-bottom-nav-h`
+- `--tvst-detail-tabs-h` (usada para anclar cabeceras sticky dentro del detalle, como la gráfica de calificaciones por episodio)
 
-Se ejecuta tras cada cambio de tab/render mediante `scheduleSyncMobileChromeHeights` (doble `rAF`).
+Se ejecuta tras cada cambio de tab/render/apertura de detalle mediante `scheduleSyncMobileChromeHeights` (doble `rAF`).
 
 ---
 

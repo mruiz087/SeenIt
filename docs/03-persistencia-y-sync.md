@@ -20,6 +20,8 @@ Explicar cómo la biblioteca sobrevive a recargas en el navegador (IndexedDB + `
 | `seenit_data_backup` | Snapshot local justo antes de un merge con Drive |
 | `seenit_drive_user` | Info básica del usuario Google o modo invitado |
 | `seenit_drive_token` | Access token + `expiresAt` (`drive-service.js`) |
+| `seenit_guest_mode` | Bandera `'1'` cuando el usuario elige modo local sin Drive |
+| `seenit_lang_v1` | Idioma activo (`es`, `eu`, `ca`, `gl`, `en`) en `i18n.js` |
 | `seenit_tmdb_seasons_v1` | Caché legacy de temporadas TMDB |
 | `seenit_notif_sent_v1` | Registro diario de notificaciones ya mostradas |
 | `seenit_saga_collections_v1` | Caché de colecciones/sagas detectadas para entradas vintage |
@@ -28,7 +30,7 @@ Explicar cómo la biblioteca sobrevive a recargas en el navegador (IndexedDB + `
 | Base de datos | Uso |
 |---------------|-----|
 | `seenit_local_db` | Espejo principal de biblioteca por usuario (`app.js`) con mayor cuota que `localStorage` |
-| `seenit_tmdb_cache_db` | Caché persistente de temporadas (`season_items`, hasta 1500 entradas, TTL 24 h) en `tmdb-service.js` |
+| `seenit_tmdb_cache_db` | Caché persistente de temporadas (`season_items`, hasta 1500 entradas, TTL 24 h) con `vote_average` y `vote_count` en `tmdb-service.js` |
 | `seenit_notifications_db` | Programación de estrenos y `sentKeys` compartidos entre `app.js` y `sw.js` |
 
 Funciones principales: `getDataStorageKey`, `loadLocalData`, `saveLocalData`, `saveLocalDataImmediate`, `migrateLegacyDataIfNeeded`.

@@ -24,7 +24,7 @@ Restricciones que condicionan todo el diseño:
 
 ```mermaid
 flowchart LR
-  User((Usuario)) --> Shell[index.html + styles.css]
+  User((Usuario)) --> Shell[index.html + styles.css + i18n.js]
   Shell --> App[app.js / AppState]
   App --> TMDB[tmdb-service.js]
   App --> Drive[drive-service.js]
@@ -39,8 +39,8 @@ flowchart LR
 
 | Capa | Archivos | Responsabilidad |
 |------|----------|-----------------|
-| Shell | `index.html`, `styles.css`, `manifest.json`, `icons/` | Estructura DOM, chrome sticky, modales, desplegables de Ajustes, PWA |
-| App | `app.js` | Estado (`AppState`), vistas, timelines, selector, gamificación, Wrapped, notificaciones, sync |
+| Shell & i18n | `index.html`, `styles.css`, `i18n.js`, `manifest.json`, `icons/` | Estructura DOM, chrome sticky, sistema de idiomas (`es`/`eu`/`ca`/`gl`/`en`), temas, PWA |
+| App | `app.js` | Estado (`AppState`), vistas, timelines, gráfica SVG de episodios, selector, gamificación, Wrapped, notificaciones, sync |
 | TMDB | `tmdb-service.js` | HTTP TMDB (vía proxy o directo), normalización, caché IDB de temporadas |
 | Drive | `drive-service.js` | GIS OAuth, token, CRUD del JSON en Drive (`drive.file`) |
 | Migración | `migration-service.js` | Importador y exportador universal (SeenIt, SeriesGuide, Trakt, Letterboxd, IMDb, TV Time, CSV) |
@@ -51,14 +51,16 @@ flowchart LR
 
 ## Orden de scripts
 
-En `index.html` (final del body), el orden importa:
+En `index.html`:
 
-1. `config.js` (generado por `server.js` en `/config.js` o fichero estático local) — define `CONFIG_*`
-2. `tmdb-service.js` — expone `window.TMDBService` y helpers
-3. `drive-service.js` — expone `window.DriveService`
-4. `app.js` — usa los anteriores y arranca `initApp`
-5. `migration-service.js` — se engancha sobre `AppState` y expone `window.SeenItMigration` y funciones globales de los modales de importación/exportación
-6. Registro del Service Worker (`sw.js`) y banner de actualización (`#sw-update-banner`)
+1. **En `<head>`:** `i18n.js` — carga diccionarios, aplica idioma guardado (`seenit_lang_v1`) y expone `window.I18n` antes de pintar textos
+2. **Final del `<body>`:**
+   - `config.js` (generado por `server.js` en `/config.js` o fichero estático local) — define `CONFIG_*`
+   - `tmdb-service.js` — expone `window.TMDBService` y helpers
+   - `drive-service.js` — expone `window.DriveService`
+   - `app.js` — usa los anteriores y arranca `initApp`
+   - `migration-service.js` — se engancha sobre `AppState` y expone `window.SeenItMigration` y funciones globales de los modales de importación/exportación
+   - Registro del Service Worker (`sw.js`) y banner de actualización (`#sw-update-banner`)
 
 Si cargas `app.js` antes de los servicios, fallarán las comprobaciones de config y las llamadas globales.
 
@@ -110,7 +112,7 @@ Objeto único en memoria (`app.js`). No es un framework: mutas arrays/campos y r
 | Filtros perfil | `profile*Filter`, `profile*Search`, `profile*Platform`, `profile*Sort` | Biblioteca en Perfil |
 | Filtros películas | `moviesPendingSearch`, `moviesPendingSort`, `moviesPendingGenres`, `moviesPendingPlatforms`, `moviesPendingMaxRuntime`, `moviesPendingMySubsOnly`, `moviesPendingFiltersOpen` | Lista pendiente películas |
 | Selector | `selectorFilter`, `selectorWinnerKey`, `selectorIsSpinning`, `selectorSuggestionsOpen`, `selectorSearchQuery`, `selectorSearchResults` | Modal `¿Qué vemos?` |
-| Detalle | `selectedItem`, `selectedEpisode`, `selectedPerson`, `detailCriticaEditing`, `activeTrailerKey`, `revealedSpoilerEpisodeKeys` | Modales ficha / episodio / persona |
+| Detalle | `selectedItem`, `selectedEpisode`, `selectedPerson`, `detailCriticaEditing`, `activeTrailerKey`, `revealedSpoilerEpisodeKeys`, `episodeChartState` | Modales ficha / episodio / persona y gráfica de notas |
 | Preferencias & Gamif | `preferences`, `gamification`, `achievements*`, `rewardsExpanded`, `tickets*`, `wrappedExpanded`, `collectibleModalState` | Ajustes, logros, temas, sagas, Wrapped |
 | Drive | `isDriveConnected`, `isSyncing`, `syncDirty`, `driveUserId`, `driveLoadOk` | Sync |
 | Timeline & Cal | `timelineHistoryVisible`, `timelineHistoryCache`, `timelinePendingCache`, `timelineUpcomingCache`, `upcomingSeriesCal`, `upcomingMoviesCal` | Listas series y minicalendarios |
@@ -138,6 +140,8 @@ Constantes relacionadas:
 |----------|-------------|
 | Nueva pestaña principal | `index.html` (nav) + `switchTab` + `styles.css` |
 | Nuevo campo en serie/película/preferencias | [02](02-modelo-de-datos.md) + `normalizeStored*` / `normalizePreferences` + merge + UI |
+| Gráfica de calificaciones por episodio | `renderEpisodeRatingsChartSection` en `app.js` + `.tvst-epchart-*` en `styles.css` |
+| Nuevo idioma o textos traducibles | `LANGUAGE_CONFIG` e `I18N_DICT` en `i18n.js` |
 | Nueva llamada TMDB | `ALLOWED_TMDB_PATH_PATTERNS` en `server.js` + `tmdb-service.js` + export en `window` |
 | Nuevo importador / exportador | `migration-service.js` (`PLATFORM_DIRECTORY`, `EXPORT_TARGETS`) |
 | Comportamiento offline o notificaciones SW | `sw.js` + bump de versión ([12](12-pwa-service-worker.md)) |

@@ -11,7 +11,7 @@ SeenIt es una PWA instalable (`manifest.json` + `icons/` + `sw.js`). El Service 
 1. **Caché del shell** para arranques instantáneos y uso offline parcial (la biblioteca sigue persistida en `localStorage` + `IndexedDB` + Drive opcional).
 2. **Notificaciones PWA locales y en segundo plano** de estrenos de episodios y películas sin necesidad de servidor push externo (VAPID).
 
-Versión actual de cachés: **`seenit-static-v0.112`** / **`seenit-dynamic-v0.112`**.
+Versión actual de cachés: **`seenit-static-v0.116`** / **`seenit-dynamic-v0.116`**.
 
 ---
 
@@ -19,9 +19,9 @@ Versión actual de cachés: **`seenit-static-v0.112`** / **`seenit-dynamic-v0.11
 
 | Recurso | Estrategia |
 |---------|------------|
-| `STATIC_FILES` (`./`, `index.html`, `manifest.json`, `styles.css`, `app.js`, `migration-service.js`, `drive-service.js`, `tmdb-service.js`, `icons/*`) | **Cache First** con coincidencia exacta (`isExactStaticFile`) + revalidación en background (`fetchAndCache`) |
+| `STATIC_FILES` (`./`, `index.html`, `manifest.json`, `styles.css`, `i18n.js`, `app.js`, `migration-service.js`, `drive-service.js`, `tmdb-service.js`, `icons/*`) | **Cache First** con coincidencia exacta (`isExactStaticFile`) + revalidación en background (`fetchAndCache`) |
 | `config.js` y `/api/*` (`isNetworkOnlyPath`) | **Solo red** (`cache: 'no-store'`, sin guardar en caché; devuelve `503 { error: 'Offline' }` si no hay red) |
-| APIs externas (`api.themoviedb.org`, `image.tmdb.org`, `googleapis.com`, `accounts.google.com`, `cdn.tailwindcss.com`) | **Red directa** sin caché SW |
+| APIs externas (`api.themoviedb.org`, `image.tmdb.org`, `googleapis.com`, `accounts.google.com`) | **Red directa** sin caché SW |
 | Otros recursos same-origin | **Network First** en `DYNAMIC_CACHE` |
 
 Al activarse una nueva versión: elimina cachés antiguas distintas de `STATIC_CACHE`/`DYNAMIC_CACHE` y ejecuta `self.clients.claim()`.
@@ -71,7 +71,7 @@ Al no existir base de datos central de usuarios ni servidor push VAPID, las noti
 ## Cómo publicar un cambio de front (bump)
 
 1. Edita HTML/CSS/JS.
-2. En `sw.js`, incrementa el sufijo de versión (p. ej. `v0.112` → `v0.113`) en **ambas** constantes `STATIC_CACHE` y `DYNAMIC_CACHE`.
+2. En `sw.js`, incrementa el sufijo de versión (p. ej. `v0.116` → `v0.117`) en **ambas** constantes `STATIC_CACHE` y `DYNAMIC_CACHE`.
 3. Si añades nuevos archivos al shell, agrégalos a `STATIC_FILES`.
 4. Despliega y verifica que aparezca el banner de actualización al recargar una sesión instalada.
 

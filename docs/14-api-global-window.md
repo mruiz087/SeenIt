@@ -14,9 +14,13 @@ Si añades un botón con `onclick` en HTML y no responde, verifica que la funci�
 
 ## Servicios
 
+### `window.I18n` (`i18n.js`, cargado en `<head>`)
+
+`t(key, vars?)`, `setLanguage(code)`, `getLanguage()`, `getLanguageConfig()`, `applyTranslations(root?)`, `SUPPORTED_LANGUAGES` (`es`, `eu`, `ca`, `gl`, `en`).
+
 ### `window.TMDBService` (+ aliases directos)
 
-`searchMulti`, `searchMovies`, `searchTV`, `getTrending`, `getMovieDetails`, `getTVDetails`, `getTVShowMeta`, `getSeasonDetails`, `getCollectionDetails`, `getPersonDetails`, `getMovieVideos`, `getTVVideos`, `clearSeasonDetailsCache`, `findByExternalId`, `findMovieByTitleYear`, `findTVByTitleYear`, `getImageUrl`, `normalizeMovieData`, `normalizeTVData`, `normalizeSearchResult`, `getWatchProviders`, `searchWithDebounce`, `hasTmdbConfig`, `clearPersistentTmdbCache`, etc.
+`searchMulti`, `searchMovies`, `searchTV`, `getTrending`, `getMovieDetails`, `getTVDetails`, `getTVShowMeta`, `getSeasonDetails`, `getSeasonsBatch`, `seasonPayloadHasRatings`, `getCollectionDetails`, `getPersonDetails`, `getMovieVideos`, `getTVVideos`, `clearSeasonDetailsCache`, `findByExternalId`, `findMovieByTitleYear`, `findTVByTitleYear`, `getImageUrl`, `normalizeMovieData`, `normalizeTVData`, `normalizeSearchResult`, `getWatchProviders`, `searchWithDebounce`, `hasTmdbConfig`, `clearPersistentTmdbCache`, etc.
 
 ### `window.DriveService` (+ aliases directos)
 
@@ -44,6 +48,7 @@ Objeto reducido en `app.js`: `initApp`, `addMovie`, `addShow`, `removeMovie`, `r
 - **Navegación:** `switchTab`, `switchSubTab`, `switchMoviesSubTab`, `switchProfileTab`, `switchSettingsSubTab`, `scrollToNowAnchor`, `toggleProfileExpanded`, `switchExploreTrendingTab`.
 - **Calendarios de Próximamente:** `shiftUpcomingCalendarWeek`, `selectUpcomingCalendarDate`, `resetUpcomingCalendar`, `jumpToUpcomingCalendarDate`.
 - **Detalle, episodios y personas:** `openDetail`, `closeModal`, `openEpisodeDetail`, `closeEpisodeModal`, `navigateEpisode`, `openPersonDetail`, `closePersonModal`, `openDetailFromPerson`, `setPersonalRating`, `startEditCritica`, `saveItemCritica`, `toggleDetailMenu`, `runDetailMenuAction`, `closeDetailMenu`, `toggleFavorite`, `toggleFavoriteFromHero`, `toggleFavoriteFromCard`, `addFromDetail`, `addItem`, `playDetailTrailer`, `stopDetailTrailer`, `jumpToDetailTrailer`, `revealCurrentEpisodeSpoilers`.
+- **Gráfica de calificaciones por episodio:** `toggleEpisodeRatingsChart`, `selectEpisodeChartSeason`, `retryEpisodeRatingsChart`, `onEpisodeChartPointEnter`, `onEpisodeChartPointFocus`, `onEpisodeChartPointClick`.
 - **Series:** `toggleEpisode`, `toggleEpisodeSkipped`, `toggleSeasonWatched`, `toggleSeasonSkipped`, `toggleSeasonAccordion`, `toggleEpisodeAndUpdateSeason`, `toggleEpisodeFromDetail`, `toggleEpisodeSkippedFromDetail`.
 - **Películas:** `setMoviesPendingSort`, `toggleMoviesPendingGenre`, `toggleMoviesPendingPlatform`, `setMoviesPendingMaxRuntime`, `toggleMoviesPendingFilters`, `resetMoviesPendingFilters`, `pickRandomPendingMovie`, `toggleMovieWatched`.
 - **Perfil y listas:** `onProfileSearchInput`, `clearProfileSearch`, `resetProfileFilters`, `createProfileList`, `openListModal`, `closeListModal`, `renameSelectedList`, `deleteSelectedList`, `exportSelectedList`, `removeItemFromList`, `openDetailFromList`, `onListItemClick`, `toggleListCoverPickMode`, `setListCover`, `openListPicker`, `closeListPicker`, `toggleSelectedInList`, `createListFromPicker`, `onListSortChange`, `onProfilePlatformChange`.

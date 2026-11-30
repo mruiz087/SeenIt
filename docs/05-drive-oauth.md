@@ -104,6 +104,13 @@ Detalle de merge y persistencia local: [03](03-persistencia-y-sync.md).
 
 ---
 
+## Notas para producción web y Android (Play Store)
+
+- **Verificación OAuth en Google Cloud:** antes de lanzar en dominio público, se debe verificar el dominio y publicar la pantalla de consentimiento con política de privacidad pública para el scope `drive.file`.
+- **Entorno Android (TWA / Capacitor):** en navegadores embebidos o APK es recomendable complementar el popup de GIS con flujo Custom Tabs / Google Sign-In nativo para evitar bloqueos de popups.
+
+---
+
 ## Si quieres cambiar X, toca Y
 
 | Cambio | Dónde |

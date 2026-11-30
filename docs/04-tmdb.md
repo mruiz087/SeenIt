@@ -41,7 +41,7 @@ Por defecto, `server.js` sirve `/config.js` con `CONFIG_TMDB_PROXY = true`:
 | `getTrending` | `/trending/{type}/week` | Escaparate y ranking semanal en Explorar |
 | `getMovieDetails` / `getTVDetails` | `/movie/{id}` · `/tv/{id}` | Añadir / ficha (con `credits`, `recommendations`, `videos`, `watch/providers`) |
 | `getTVShowMeta` | `/tv/{id}` | Timelines, temporada nueva, `next_episode_to_air` |
-| `getSeasonDetails` | `/tv/{id}/season/{n}` | Episodios ordenados, progreso |
+| `getSeasonDetails` / `getSeasonsBatch` | `/tv/{id}/season/{n}` | Episodios ordenados, progreso y calificaciones (`{ requireRatings: true }`) |
 | `getCollectionDetails` | `/collection/{id}` | Sagas y entradas de cine vintage |
 | `getPersonDetails` / `getPersonCombinedCredits` | `/person/{id}` | Modal de reparto (`#person-modal`) |
 | `getWatchProviders` | `/{type}/{id}/watch/providers` | Plataformas por país |
@@ -53,16 +53,20 @@ Por defecto, `server.js` sirve `/config.js` con `CONFIG_TMDB_PROXY = true`:
 
 ```mermaid
 flowchart TD
-  Req[getSeasonDetails] --> Mem{Map memoria}
-  Mem -->|hit fresco| Return[Devolver]
+  Req[getSeasonDetails / getSeasonsBatch] --> Mem{Map memoria}
+  Mem -->|hit fresco| Check{requireRatings?}
   Mem -->|miss| IDB[IndexedDB seenit_tmdb_cache_db]
-  IDB -->|hit fresco < 24h| Return
+  IDB -->|hit fresco < 24h| Check
   IDB -->|miss| API[fetch /api/tmdb]
-  API --> Slim[slimSeasonPayload]
+  Check -->|OK o no requerido| Return[Devolver]
+  Check -->|Faltan vote_average| API
+  API --> Slim[slimSeasonPayload: conserva vote_average y vote_count]
   Slim --> Persist[Guardar en IDB + podar > 1500]
   Persist --> Return
 ```
 
+- `slimSeasonPayload`: almacena únicamente los campos necesarios de cada episodio (`episode_number`, `season_number`, `name`, `overview`, `air_date`, `still_path`, `runtime`, `vote_average`, `vote_count`), omitiendo el `id` numérico de TMDB para no colisionar con el formato canónico `SxxExx`.
+- `seasonPayloadHasRatings(details)`: valida si los episodios cacheados incluyen la propiedad `vote_average`. Cuando la gráfica solicita `{ requireRatings: true }`, las entradas legacy sin notas se rehidratan de forma transparente desde TMDB.
 - `clearSeasonDetailsCache(tvId?)` — invalidar tras cambios o desde Ajustes («Limpiar caché TMDB»).
 
 ---
