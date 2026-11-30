@@ -46,7 +46,7 @@ const ALLOWED_TMDB_QUERY_PARAMS = new Set([
     'region',
 ]);
 
-const ALLOWED_APPEND_TOKEN_RE = /^(credits|recommendations|videos|watch\/providers|release_dates|season\/\d{1,3})$/;
+const ALLOWED_APPEND_TOKEN_RE = /^(credits|recommendations|videos|watch\/providers|release_dates|translations|season\/\d{1,3})$/;
 const TMDB_CACHE_MAX_ENTRIES = 600;
 const TMDB_UPSTREAM_TIMEOUT_MS = 12000;
 const tmdbResponseCache = new Map();

@@ -169,8 +169,17 @@ function slimSeasonPayload(details) {
             overview: ep.overview || '',
             air_date: ep.air_date || null,
             still_path: ep.still_path || null,
+            vote_average: ep.vote_average != null ? Number(ep.vote_average) : null,
+            vote_count: ep.vote_count != null ? Number(ep.vote_count) : 0,
         })),
     };
+}
+
+function seasonPayloadHasRatings(details) {
+    if (!details || details.notFound) return true;
+    if (!Array.isArray(details.episodes)) return false;
+    if (!details.episodes.length) return true;
+    return details.episodes.every(ep => ep && Object.prototype.hasOwnProperty.call(ep, 'vote_average'));
 }
 
 function schedulePruneSeasonItemsIdb() {
@@ -813,11 +822,15 @@ async function fetchSingleSeasonFromNetwork(tvId, seasonNumber) {
  * @param {number} seasonNumber - Número de temporada
  * @returns {Promise<Object>} Detalles de la temporada con episodios
  */
-async function getSeasonDetails(tvId, seasonNumber) {
+async function getSeasonDetails(tvId, seasonNumber, options = {}) {
     await seasonCacheReadyPromise;
+    const requireRatings = Boolean(options?.requireRatings);
     const cacheKey = `${tvId}:${seasonNumber}`;
     if (seasonDetailsCache.has(cacheKey)) {
-        return seasonDetailsCache.get(cacheKey);
+        const cached = seasonDetailsCache.get(cacheKey);
+        if (!requireRatings || seasonPayloadHasRatings(cached)) {
+            return cached;
+        }
     }
     if (seasonInflight.has(cacheKey)) {
         return seasonInflight.get(cacheKey);
@@ -835,10 +848,12 @@ async function getSeasonDetails(tvId, seasonNumber) {
  * mediante append_to_response=season/X, reduciendo drásticamente el número de peticiones.
  * @param {number} tvId - ID de TMDB de la serie
  * @param {Array<number>} seasonNumbers - Números de temporada
+ * @param {Object} [options] - Opciones ({ requireRatings })
  * @returns {Promise<Map<number, Object>>} Mapa numeroTemporada -> { episodes }
  */
-async function getSeasonsBatch(tvId, seasonNumbers = []) {
+async function getSeasonsBatch(tvId, seasonNumbers = [], options = {}) {
     await seasonCacheReadyPromise;
+    const requireRatings = Boolean(options?.requireRatings);
     const uniqueNums = [...new Set(
         (seasonNumbers || []).map(Number).filter(n => Number.isFinite(n) && n >= 0),
     )].sort((a, b) => a - b);
@@ -851,7 +866,7 @@ async function getSeasonsBatch(tvId, seasonNumbers = []) {
 
     for (const num of uniqueNums) {
         const cacheKey = `${tvId}:${num}`;
-        if (seasonDetailsCache.has(cacheKey)) {
+        if (seasonDetailsCache.has(cacheKey) && (!requireRatings || seasonPayloadHasRatings(seasonDetailsCache.get(cacheKey)))) {
             results.set(num, seasonDetailsCache.get(cacheKey));
         } else if (seasonInflight.has(cacheKey)) {
             pendingInflight.push(
@@ -1648,6 +1663,7 @@ window.getTVDetails = getTVDetails;
 window.getTVShowMeta = getTVShowMeta;
 window.getSeasonDetails = getSeasonDetails;
 window.getSeasonsBatch = getSeasonsBatch;
+window.seasonPayloadHasRatings = seasonPayloadHasRatings;
 window.clearSeasonDetailsCache = clearSeasonDetailsCache;
 window.findByExternalId = findByExternalId;
 window.findMovieByTitleYear = findMovieByTitleYear;

@@ -6,14 +6,15 @@
  * - APIs externas: red directa
  */
 
-const STATIC_CACHE = 'seenit-static-v0.115';
-const DYNAMIC_CACHE = 'seenit-dynamic-v0.115';
+const STATIC_CACHE = 'seenit-static-v0.116';
+const DYNAMIC_CACHE = 'seenit-dynamic-v0.116';
 
 const STATIC_FILES = [
     './',
     './index.html',
     './manifest.json',
     './styles.css',
+    './i18n.js',
     './app.js',
     './migration-service.js',
     './drive-service.js',
@@ -274,14 +275,15 @@ async function checkAndShowDueNotifications({ forceIgnoreHour = false } = {}) {
 
     const maxIndividual = 4;
     const toDisplay = due.slice(0, maxIndividual);
+    const labels = schedule.labels || {};
     for (const item of toDisplay) {
         const isShow = item.kind === 'tv';
         const title = isShow
-            ? `Nuevo episodio hoy · ${item.title}`
-            : `Estreno hoy · ${item.title}`;
+            ? (labels.episodeReleaseTitle ? labels.episodeReleaseTitle.replace('{title}', item.title) : `Nuevo episodio hoy · ${item.title}`)
+            : (labels.movieReleaseTitle ? labels.movieReleaseTitle.replace('{title}', item.title) : `Estreno hoy · ${item.title}`);
         const body = isShow
-            ? (item.subtitle || 'Nuevo episodio disponible hoy.')
-            : (item.subtitle || 'Tu película pendiente se estrena hoy.');
+            ? (item.subtitle || labels.defaultEpisodeBody || 'Nuevo episodio disponible hoy.')
+            : (item.subtitle || labels.defaultMovieBody || 'Tu película pendiente se estrena hoy.');
         await self.registration.showNotification(title, {
             body,
             icon: './icons/icon-192.png',
@@ -297,8 +299,12 @@ async function checkAndShowDueNotifications({ forceIgnoreHour = false } = {}) {
 
     if (due.length > maxIndividual) {
         const extra = due.length - maxIndividual;
-        await self.registration.showNotification(`+${extra} estreno(s) más hoy en SeenIt`, {
-            body: 'Abre SeenIt para consultar tu calendario de Próximamente.',
+        const summaryTitle = labels.summaryTitle
+            ? labels.summaryTitle.replace('{extra}', String(extra))
+            : `+${extra} estreno(s) más hoy en SeenIt`;
+        const summaryBody = labels.summaryBody || 'Abre SeenIt para consultar tu calendario de Próximamente.';
+        await self.registration.showNotification(summaryTitle, {
+            body: summaryBody,
             icon: './icons/icon-192.png',
             badge: './icons/icon-192.png',
             tag: `seenit-summary-${todayKey}`,
@@ -386,9 +392,11 @@ self.addEventListener('message', (event) => {
         return;
     }
     if (msg.type === 'SEND_TEST_NOTIFICATION') {
+        const testTitle = msg.title || 'SeenIt · Avisos activos';
+        const testBody = msg.body || 'Tus notificaciones de estrenos de series y películas funcionan correctamente.';
         event.waitUntil(
-            self.registration.showNotification('SeenIt · Avisos activos', {
-                body: 'Tus notificaciones de estrenos de series y películas funcionan correctamente.',
+            self.registration.showNotification(testTitle, {
+                body: testBody,
                 icon: './icons/icon-192.png',
                 badge: './icons/icon-192.png',
                 tag: 'seenit-test-notification',

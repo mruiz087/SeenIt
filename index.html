@@ -17,12 +17,13 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="SeenIt">
     <link rel="stylesheet" href="styles.css">
+    <script src="i18n.js"></script>
 </head>
 <body class="bg-black text-white antialiased">
 
     <div id="sw-update-banner" class="tvst-sw-banner hidden" role="status">
-        <span>Nueva versión disponible</span>
-        <button type="button" id="btn-sw-reload">Recargar</button>
+        <span data-i18n="sw.newVersion">Nueva versión disponible</span>
+        <button type="button" id="btn-sw-reload" data-i18n="sw.reload">Recargar</button>
     </div>
 
     <div id="drive-gate" class="tvst-drive-gate hidden">
@@ -31,21 +32,21 @@
                 <img src="./icons/icon.svg" alt="" class="tvst-drive-gate-logo">
             </div>
             <h1 class="tvst-drive-gate-title">SeenIt</h1>
-            <p id="drive-gate-text" class="tvst-drive-gate-text">Tu biblioteca personal de series y películas. Sincroniza con Google Drive o utilízala guardando localmente en tu dispositivo.</p>
+            <p id="drive-gate-text" class="tvst-drive-gate-text" data-i18n="driveGate.subtitle">Tu biblioteca personal de series y películas. Sincroniza con Google Drive o utilízala guardando localmente en tu dispositivo.</p>
             <p id="drive-gate-status" class="tvst-drive-gate-status hidden"></p>
             <p id="drive-gate-error" class="tvst-drive-gate-error hidden"></p>
             <p id="drive-gate-origin" class="tvst-drive-gate-origin"></p>
             <div class="tvst-drive-gate-actions">
                 <button type="button" id="btn-drive-gate-connect" class="tvst-drive-gate-btn" onclick="connectDriveFromGate()">
                     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.3z"/><path fill="currentColor" opacity=".82" d="M12 22c2.7 0 5-.9 6.7-2.5l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.7 8 22 12 22z"/><path fill="currentColor" opacity=".68" d="M6.2 13.7c-.2-.6-.3-1.2-.3-1.7s.1-1.1.3-1.7V7.7H2.9C2.3 9 2 10.5 2 12s.3 3 .9 4.3l3.3-2.6z"/><path fill="currentColor" opacity=".9" d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8 2 4.6 4.3 2.9 7.7l3.3 2.6C7 7.8 9.3 6 12 6 z"/></svg>
-                    <span>Conectar con Google Drive</span>
+                    <span data-i18n="driveGate.connectBtn">Conectar con Google Drive</span>
                 </button>
                 <button type="button" id="btn-drive-gate-local" class="tvst-drive-gate-btn is-secondary" onclick="continueWithoutDrive()">
-                    <span>Continuar sin cuenta (Modo local)</span>
+                    <span data-i18n="driveGate.localBtn">Continuar sin cuenta (Modo local)</span>
                 </button>
             </div>
-            <a id="drive-gate-newtab" href="#" target="_blank" rel="noopener noreferrer" class="tvst-drive-gate-newtab hidden">Abrir en pestaña nueva ↗</a>
-            <p class="tvst-drive-gate-hint">Tus datos se guardan siempre en tu dispositivo. Google Drive es opcional para respaldar en la nube.</p>
+            <a id="drive-gate-newtab" href="#" target="_blank" rel="noopener noreferrer" class="tvst-drive-gate-newtab hidden" data-i18n="driveGate.newTab">Abrir en pestaña nueva ↗</a>
+            <p class="tvst-drive-gate-hint" data-i18n="driveGate.hint">Tus datos se guardan siempre en tu dispositivo. Google Drive es opcional para respaldar en la nube.</p>
         </div>
     </div>
 
@@ -58,8 +59,8 @@
             <!-- SERIES -->
             <div id="content-series" class="tab-content">
                 <nav class="tvst-subnav" aria-label="Series">
-                    <button type="button" onclick="switchSubTab('pending-list')" id="series-subtab-pending-list" class="tvst-subnav-tab is-active">Lista Pendiente</button>
-                    <button type="button" onclick="switchSubTab('upcoming')" id="series-subtab-upcoming" class="tvst-subnav-tab">Próximamente</button>
+                    <button type="button" onclick="switchSubTab('pending-list')" id="series-subtab-pending-list" class="tvst-subnav-tab is-active" data-i18n="nav.pending">Lista Pendiente</button>
+                    <button type="button" onclick="switchSubTab('upcoming')" id="series-subtab-upcoming" class="tvst-subnav-tab" data-i18n="nav.upcoming">Próximamente</button>
                 </nav>
                 <div id="subtab-content-pending-list" class="tvst-tab-panel">
                     <div id="pending-list-container" class="tvst-episode-list">
@@ -76,8 +77,8 @@
             <!-- PELÍCULAS -->
             <div id="content-movies" class="tab-content hidden">
                 <nav class="tvst-subnav" aria-label="Películas">
-                    <button type="button" onclick="switchMoviesSubTab('pending-list')" id="movies-subtab-pending-list" class="tvst-subnav-tab is-active">Lista Pendiente</button>
-                    <button type="button" onclick="switchMoviesSubTab('upcoming')" id="movies-subtab-upcoming" class="tvst-subnav-tab">Próximamente</button>
+                    <button type="button" onclick="switchMoviesSubTab('pending-list')" id="movies-subtab-pending-list" class="tvst-subnav-tab is-active" data-i18n="nav.pending">Lista Pendiente</button>
+                    <button type="button" onclick="switchMoviesSubTab('upcoming')" id="movies-subtab-upcoming" class="tvst-subnav-tab" data-i18n="nav.upcoming">Próximamente</button>
                 </nav>
                 <div id="movies-subtab-content-pending-list" class="tvst-tab-panel">
                     <div id="movies-pending-filters" class="tvst-movies-filters" aria-label="Filtros pendientes"></div>
@@ -96,18 +97,18 @@
             <div id="content-explore" class="tab-content hidden">
                 <div class="tvst-explore-search-bar">
                     <div class="relative">
-                        <input type="text" id="search-input" inputmode="search" autocomplete="off" placeholder="Buscar series o películas..." class="tvst-search tvst-search-has-clear" oninput="handleSearch(event)">
+                        <input type="text" id="search-input" inputmode="search" autocomplete="off" placeholder="Buscar series o películas..." data-i18n-placeholder="explore.searchPlaceholder" class="tvst-search tvst-search-has-clear" oninput="handleSearch(event)">
                         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                         </span>
-                        <button type="button" id="explore-search-clear" class="tvst-search-clear hidden" onclick="clearExploreSearch()" aria-label="Limpiar búsqueda">
+                        <button type="button" id="explore-search-clear" class="tvst-search-clear hidden" onclick="clearExploreSearch()" aria-label="Limpiar búsqueda" data-i18n-aria-label="explore.clearSearch">
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                         </button>
                     </div>
                 </div>
                 <nav id="explore-trending-tabs" class="tvst-subnav tvst-explore-subnav" aria-label="Tendencias por tipo">
-                    <button type="button" id="explore-trending-tab-tv" class="tvst-subnav-tab is-active" onclick="switchExploreTrendingTab('tv')">Series</button>
-                    <button type="button" id="explore-trending-tab-movie" class="tvst-subnav-tab" onclick="switchExploreTrendingTab('movie')">Películas</button>
+                    <button type="button" id="explore-trending-tab-tv" class="tvst-subnav-tab is-active" onclick="switchExploreTrendingTab('tv')" data-i18n="nav.series">Series</button>
+                    <button type="button" id="explore-trending-tab-movie" class="tvst-subnav-tab" onclick="switchExploreTrendingTab('movie')" data-i18n="nav.movies">Películas</button>
                 </nav>
                 <div id="search-results" class="tvst-search-list">
                     <!-- filled by JS -->
@@ -368,9 +369,9 @@
             <!-- AJUSTES -->
             <div id="content-settings" class="tab-content hidden">
                 <nav class="tvst-subnav tvst-settings-subnav" aria-label="Ajustes">
-                    <button type="button" onclick="switchSettingsSubTab('general')" id="settings-subtab-general" class="tvst-subnav-tab is-active">Ajustes</button>
-                    <button type="button" onclick="switchSettingsSubTab('guide')" id="settings-subtab-guide" class="tvst-subnav-tab">Funcionamiento</button>
-                    <button type="button" onclick="switchSettingsSubTab('legal')" id="settings-subtab-legal" class="tvst-subnav-tab">Legal y datos</button>
+                    <button type="button" onclick="switchSettingsSubTab('general')" id="settings-subtab-general" class="tvst-subnav-tab is-active" data-i18n="settings.tabGeneral">Ajustes</button>
+                    <button type="button" onclick="switchSettingsSubTab('guide')" id="settings-subtab-guide" class="tvst-subnav-tab" data-i18n="settings.tabGuide">Funcionamiento</button>
+                    <button type="button" onclick="switchSettingsSubTab('legal')" id="settings-subtab-legal" class="tvst-subnav-tab" data-i18n="settings.tabLegal">Legal y datos</button>
                 </nav>
                 <div id="settings-section" class="tvst-settings-section">
                     <div id="settings-subtab-content-general" class="tvst-settings-panel">
@@ -677,23 +678,23 @@
         <nav class="tvst-bottom-nav" aria-label="Principal">
             <button type="button" onclick="switchTab('series')" class="tvst-bottom-nav-btn is-active" data-tab="series">
                 <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="1.5"/><path d="M8 3l4 3 4-3"/><path d="M8 11h8M8 15h5"/></svg>
-                <span>Series</span>
+                <span data-i18n="nav.series">Series</span>
             </button>
             <button type="button" onclick="switchTab('movies')" class="tvst-bottom-nav-btn" data-tab="movies">
                 <svg viewBox="0 0 24 24"><path d="M4 6h12l4-2v16l-4-2H4a1 1 0 01-1-1V7a1 1 0 011-1z"/><path d="M16 6l4-2M16 18l4 2M7 10l2 1.5L7 13M7 14l2 1.5"/></svg>
-                <span>Películas</span>
+                <span data-i18n="nav.movies">Películas</span>
             </button>
             <button type="button" onclick="switchTab('explore')" class="tvst-bottom-nav-btn" data-tab="explore">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                <span>Explorar</span>
+                <span data-i18n="nav.explore">Explorar</span>
             </button>
             <button type="button" onclick="switchTab('profile')" class="tvst-bottom-nav-btn" data-tab="profile">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>
-                <span>Perfil</span>
+                <span data-i18n="nav.profile">Perfil</span>
             </button>
             <button type="button" onclick="switchTab('settings')" class="tvst-bottom-nav-btn" data-tab="settings">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-                <span>Ajustes</span>
+                <span data-i18n="nav.settings">Ajustes</span>
             </button>
         </nav>
 
@@ -743,8 +744,8 @@
                 </header>
 
                 <div id="detail-tabs" class="tvst-detail-tabs hidden">
-                    <button type="button" id="detail-info-tab" onclick="switchDetailTab('info')" class="tvst-detail-tab is-active">Información</button>
-                    <button type="button" id="detail-episodes-tab" onclick="switchDetailTab('episodes')" class="tvst-detail-tab">Episodios</button>
+                    <button type="button" id="detail-info-tab" onclick="switchDetailTab('info')" class="tvst-detail-tab is-active" data-i18n="detail.tabInfo">Información</button>
+                    <button type="button" id="detail-episodes-tab" onclick="switchDetailTab('episodes')" class="tvst-detail-tab" data-i18n="detail.tabEpisodes">Episodios</button>
                 </div>
 
                 <div class="tvst-modal-body">
@@ -756,7 +757,7 @@
             </div>
         </div>
         <div id="modal-add-bar" class="tvst-modal-add-bar hidden">
-            <button type="button" id="modal-add-btn" class="tvst-modal-add-btn" onclick="addFromDetail()">+ Añadir</button>
+            <button type="button" id="modal-add-btn" class="tvst-modal-add-btn" onclick="addFromDetail()" data-i18n="detail.addToLibrary">+ Añadir</button>
         </div>
     </div>
 
@@ -1030,6 +1031,7 @@
     <input type="file" id="import-file" accept=".json" class="hidden" onchange="handleImport(event)">
 
     <script src="config.js" onerror="console.warn('[Config] config.js no encontrado')"></script>
+    <script src="i18n.js"></script>
     <script src="tmdb-service.js"></script>
     <script src="drive-service.js"></script>
     <script src="app.js"></script>

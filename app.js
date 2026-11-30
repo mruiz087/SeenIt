@@ -86,6 +86,15 @@ const AppState = {
     ticketsGenreFilter: 'all',
     ticketsStatusFilter: 'all',
     collectibleModalState: null,
+    episodeChartState: {
+        showId: null,
+        expanded: false,
+        selectedSeason: 'all',
+        inspectedId: null,
+        loading: false,
+        error: '',
+        touchArmedId: null,
+    },
 };
 
 const VALID_START_TABS = new Set(['series', 'movies', 'explore', 'profile']);
@@ -133,6 +142,7 @@ const DEFAULT_PREFERENCES = {
     gamificationTheme: 'default',
     posterStyle: 'default',
     celebrationEffects: true,
+    episodeRatingsChartDisplay: 'collapsed',
     updatedAt: '',
 };
 
@@ -180,6 +190,10 @@ function normalizePreferences(raw = null) {
     const notifyHour = VALID_NOTIFY_HOURS.has(src.notifyHour)
         ? src.notifyHour
         : DEFAULT_PREFERENCES.notifyHour;
+    const validChartDisplay = new Set(['collapsed', 'expanded', 'hidden']);
+    const episodeRatingsChartDisplay = validChartDisplay.has(src.episodeRatingsChartDisplay)
+        ? src.episodeRatingsChartDisplay
+        : DEFAULT_PREFERENCES.episodeRatingsChartDisplay;
     return {
         startTab,
         spoilerFree: Boolean(src.spoilerFree),
@@ -200,6 +214,7 @@ function normalizePreferences(raw = null) {
         gamificationTheme,
         posterStyle,
         celebrationEffects: src.celebrationEffects === undefined ? DEFAULT_PREFERENCES.celebrationEffects : Boolean(src.celebrationEffects),
+        episodeRatingsChartDisplay,
         updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
     };
 }
@@ -782,6 +797,7 @@ function clearLibraryState() {
     AppState.selectedItem = null;
     AppState.selectedListId = null;
     AppState.selectorWinnerKey = null;
+    resetEpisodeChartState();
     invalidateTimelineCaches();
     applyGamificationAppearance();
 }
@@ -1719,6 +1735,7 @@ async function toggleEpisode(id_tmdb, episode) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
+        refreshEpisodeRatingsChartSection();
     }
     await refreshPendingAfterLocalChange();
 }
@@ -1903,11 +1920,16 @@ function syncMobileChromeHeights() {
         : (settingsVisible ? subnavSettings : (seriesVisible ? subnavSeries : (subnavSeries || subnavMovies || subnavSettings)));
     const profileTabs = document.querySelector('.tvst-profile-tabs');
     const bottomNav = document.querySelector('.tvst-bottom-nav');
+    const detailTabs = document.getElementById('detail-tabs');
+    const detailTabsVisible = detailTabs && !detailTabs.classList.contains('hidden');
 
     // Medir siempre (también en desktop) para evitar huecos sticky
     root.style.setProperty('--tvst-subnav-h', `${measure(activeSubnav, 48)}px`);
     root.style.setProperty('--tvst-profile-tabs-h', `${measure(profileTabs, 46)}px`);
     root.style.setProperty('--tvst-bottom-nav-h', `${measure(bottomNav, 56)}px`);
+    if (detailTabsVisible) {
+        root.style.setProperty('--tvst-detail-tabs-h', `${measure(detailTabs, 49)}px`);
+    }
 }
 
 function scheduleSyncMobileChromeHeights() {
@@ -6892,6 +6914,7 @@ function renderDetailInfo(item) {
                 return `<p class="tvst-info-genres">Estreno (${escapeHtml(getPreferredProviderCountry())}): ${escapeHtml(formattedRelease)}</p>`;
             })() : ''}
         </div>
+        ${item?.tipo === 'tv' ? `<div id="episode-ratings-chart-root">${renderEpisodeRatingsChartSection(item)}</div>` : ''}
         ${renderDetailTrailerSection(item)}
         ${(() => {
             const displayProviders = getNormalizedDisplayProviders(providers);
@@ -7206,6 +7229,21 @@ function updatePreference(key, value) {
             s.episodios_consumidos_count = null;
         });
         invalidateTimelineCaches();
+        if (AppState.selectedItem?.tipo === 'tv') {
+            if (!next.includeSpecials && Number(AppState.episodeChartState?.selectedSeason) === 0) {
+                AppState.episodeChartState.selectedSeason = 'all';
+            }
+            refreshEpisodeRatingsChartSection();
+        }
+    } else if (key === 'episodeRatingsChartDisplay') {
+        if (AppState.selectedItem?.tipo === 'tv') {
+            syncEpisodeChartStateForItem(AppState.selectedItem, { forceReset: true });
+            renderDetailInfo(AppState.selectedItem);
+        }
+    } else if (key === 'spoilerFree') {
+        if (AppState.selectedItem?.tipo === 'tv') {
+            refreshEpisodeRatingsChartSection();
+        }
     } else if (key === 'inactivityDays') {
         invalidateTimelineCaches();
     } else if (key === 'providerCountry') {
@@ -7735,6 +7773,17 @@ function renderSettings() {
                     'Modo sin spoilers',
                     'Oculta títulos, imágenes y sinopsis de episodios aún no vistos.',
                 )}
+                <div class="tvst-setting-row">
+                    <div class="tvst-setting-copy">
+                        <label class="tvst-setting-label" for="pref-episode-chart-display">Gráfica de valoración de episodios</label>
+                        <p class="tvst-setting-hint">Visión de notas por episodio en la ficha de cada serie. Respeta el modo sin spoilers.</p>
+                    </div>
+                    <select id="pref-episode-chart-display" class="tvst-setting-select" onchange="updatePreference('episodeRatingsChartDisplay', this.value)">
+                        <option value="collapsed"${prefs.episodeRatingsChartDisplay === 'collapsed' ? ' selected' : ''}>Colapsada por defecto</option>
+                        <option value="expanded"${prefs.episodeRatingsChartDisplay === 'expanded' ? ' selected' : ''}>Expandida por defecto</option>
+                        <option value="hidden"${prefs.episodeRatingsChartDisplay === 'hidden' ? ' selected' : ''}>Oculta</option>
+                    </select>
+                </div>
                 ${renderSwitch(
                     'showUpcomingMiniCalendar',
                     prefs.showUpcomingMiniCalendar,
@@ -8436,6 +8485,8 @@ async function getOrderedEpisodes(show, options = {}) {
                         seasonNumber: season.numero,
                         episodeNumber: episode.episode_number,
                         still_path: episode.still_path,
+                        vote_average: episode.vote_average ?? null,
+                        vote_count: episode.vote_count ?? 0,
                         especial: Boolean(season.especial || season.numero === 0),
                     }));
                 } catch (seasonError) {
@@ -8906,6 +8957,7 @@ async function toggleEpisodeAndUpdateSeason(id_tmdb, episode, seasonNumber, seas
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
+        refreshEpisodeRatingsChartSection();
     }
     await refreshPendingAfterLocalChange();
 }
@@ -8981,6 +9033,7 @@ async function toggleSeasonWatched(id_tmdb, seasonNumber) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
+        refreshEpisodeRatingsChartSection();
     }
     await refreshPendingAfterLocalChange();
 }
@@ -8996,6 +9049,7 @@ async function persistShowEpisodeChange(show) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
+        refreshEpisodeRatingsChartSection();
     }
     if (AppState.selectedEpisode?.showId === show.id_tmdb) {
         paintEpisodeModal();
@@ -9503,14 +9557,22 @@ function updateDetailHeroActions(item) {
 }
 
 async function openEpisodeDetail(id_tmdb, episodeId) {
-    const show = AppState.shows.find(s => s.id_tmdb === id_tmdb);
-    if (!show) {
-        showToast('Serie no encontrada', 'error');
-        return;
+    const numericId = Number(id_tmdb);
+    let show = AppState.shows.find(s => Number(s.id_tmdb) === numericId);
+    if (!show && AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === numericId) {
+        show = AppState.selectedItem;
     }
 
     showLoading(true);
     try {
+        if (!show && typeof getTVDetails === 'function' && Number.isFinite(numericId) && numericId > 0) {
+            show = await getTVDetails(numericId);
+        }
+        if (!show) {
+            showToast('Serie no encontrada', 'error');
+            return;
+        }
+
         const episodes = await getOrderedEpisodes(show, { includeSpecials: true });
         const episode = episodes.find(ep => ep.id === episodeId);
         if (!episode) {
@@ -9523,7 +9585,7 @@ async function openEpisodeDetail(id_tmdb, episodeId) {
             .sort((a, b) => a.episodeNumber - b.episodeNumber);
 
         AppState.selectedEpisode = {
-            showId: id_tmdb,
+            showId: numericId,
             episodeId,
             episode,
             show,
@@ -9560,7 +9622,9 @@ function paintEpisodeModal() {
         : (show.backdrop || show.portada);
     const stillUrl = safeUrl(rawStillUrl);
 
-    const liveShow = AppState.shows.find(s => s.id_tmdb === ctx.showId) || show;
+    const libraryShow = AppState.shows.find(s => Number(s.id_tmdb) === Number(ctx.showId));
+    const liveShow = libraryShow || show;
+    const inLibrary = Boolean(libraryShow);
     const revealKey = `${ctx.showId}:${episodeId}`;
     const hideSpoiler = shouldMaskEpisodeSpoilers(liveShow, episodeId) && !AppState.revealedSpoilerEpisodeKeys[revealKey];
     const spoilerBtn = document.getElementById('episode-spoiler-btn');
@@ -9605,7 +9669,8 @@ function paintEpisodeModal() {
     const skipped = isEpisodeSkipped(liveShow, episodeId);
     if (watchBtn) {
         watchBtn.classList.toggle('is-watched', Boolean(watched));
-        watchBtn.setAttribute('aria-label', watched ? 'Desmarcar visto' : 'Marcar visto');
+        watchBtn.classList.toggle('is-muted', !inLibrary);
+        watchBtn.setAttribute('aria-label', inLibrary ? (watched ? 'Desmarcar visto' : 'Marcar visto') : 'Añade la serie para marcar visto');
     }
     const skipBtn = document.getElementById('episode-skip-btn');
     if (skipBtn) {
@@ -9613,7 +9678,7 @@ function paintEpisodeModal() {
         skipBtn.innerHTML = `${UI_ICONS.skip}<span>${skipped ? 'Quitar salto' : 'Saltar'}</span>`;
         skipBtn.setAttribute('aria-label', skipped ? 'Quitar salto' : 'Saltar episodio');
         const aired = isEpisodeAired(episode);
-        skipBtn.disabled = !aired;
+        skipBtn.disabled = !aired || !inLibrary;
     }
 
     const idx = seasonEpisodes.findIndex(ep => ep.id === episodeId);
@@ -9659,6 +9724,11 @@ function refreshEpisodeModalWatchState() {
 async function toggleEpisodeFromDetail() {
     const ctx = AppState.selectedEpisode;
     if (!ctx) return;
+    const inLibrary = AppState.shows.some(s => Number(s.id_tmdb) === Number(ctx.showId));
+    if (!inLibrary) {
+        showToast('Añade la serie a tu lista para marcar episodios', 'info');
+        return;
+    }
     await toggleEpisode(ctx.showId, ctx.episodeId);
     paintEpisodeModal();
 }
@@ -9666,6 +9736,11 @@ async function toggleEpisodeFromDetail() {
 async function toggleEpisodeSkippedFromDetail() {
     const ctx = AppState.selectedEpisode;
     if (!ctx) return;
+    const inLibrary = AppState.shows.some(s => Number(s.id_tmdb) === Number(ctx.showId));
+    if (!inLibrary) {
+        showToast('Añade la serie a tu lista para saltar episodios', 'info');
+        return;
+    }
     await toggleEpisodeSkipped(ctx.showId, ctx.episodeId);
 }
 
@@ -9854,6 +9929,11 @@ async function openDetail(type, id_tmdb) {
         }
 
         AppState.selectedItem = { ...item, tipo: type };
+        if (type === 'tv') {
+            syncEpisodeChartStateForItem(AppState.selectedItem, { forceReset: true });
+        } else {
+            resetEpisodeChartState();
+        }
         closeDetailMenu();
 
         updateDetailHero(AppState.selectedItem);
@@ -9864,6 +9944,7 @@ async function openDetail(type, id_tmdb) {
             document.getElementById('detail-tabs').classList.remove('hidden');
             document.getElementById('detail-episodes-tab').classList.remove('hidden');
             switchDetailTab('info');
+            scheduleSyncMobileChromeHeights();
             // Info visible ya; episodios en background sin bloquear el modal
             void renderEpisodes(AppState.selectedItem);
         } else {
@@ -9890,6 +9971,7 @@ function closeModal() {
     closeDetailMenu();
     AppState.detailCriticaEditing = false;
     AppState.activeTrailerKey = null;
+    resetEpisodeChartState();
     const activeTrailerFrame = document.querySelector('#detail-info-panel .tvst-trailer-frame-wrap');
     if (activeTrailerFrame) activeTrailerFrame.remove();
     AppState.selectedItem = null;
@@ -15444,5 +15526,737 @@ window.closeCollectibleModal = closeCollectibleModal;
 window.openCollectibleLibraryDetail = openCollectibleLibraryDetail;
 window.addSagaPartFromTicket = addSagaPartFromTicket;
 window.onGamificationToastClick = onGamificationToastClick;
+
+function resetEpisodeChartState() {
+    AppState.episodeChartState = {
+        showId: null,
+        expanded: false,
+        selectedSeason: 'all',
+        inspectedId: null,
+        loading: false,
+        error: '',
+        touchArmedId: null,
+    };
+}
+
+function getEpisodeChartDisplayMode() {
+    const mode = getPreferences().episodeRatingsChartDisplay;
+    if (mode === 'expanded' || mode === 'hidden') return mode;
+    return 'collapsed';
+}
+
+function syncEpisodeChartStateForItem(item, options = {}) {
+    if (!item || item.tipo !== 'tv') {
+        resetEpisodeChartState();
+        return AppState.episodeChartState;
+    }
+    const mode = getEpisodeChartDisplayMode();
+    const cur = AppState.episodeChartState || {};
+    if (options.forceReset || Number(cur.showId) !== Number(item.id_tmdb)) {
+        AppState.episodeChartState = {
+            showId: Number(item.id_tmdb),
+            expanded: mode === 'expanded',
+            selectedSeason: 'all',
+            inspectedId: null,
+            loading: false,
+            error: '',
+            touchArmedId: null,
+        };
+    }
+    return AppState.episodeChartState;
+}
+
+function getChartSeasonsForShow(item) {
+    const includeSpecials = shouldIncludeSpecials();
+    return [...(item?.temporadas || [])]
+        .filter(s => includeSpecials || (!s.especial && Number(s.numero) !== 0))
+        .sort((a, b) => {
+            const na = Number(a.numero);
+            const nb = Number(b.numero);
+            if (na === 0 && nb !== 0) return 1;
+            if (nb === 0 && na !== 0) return -1;
+            return na - nb;
+        });
+}
+
+function checkSeasonsRatingsReady(showId, seasons) {
+    if (typeof seasonDetailsCache === 'undefined') return false;
+    const hasRatingsCheck = typeof window.seasonPayloadHasRatings === 'function'
+        ? window.seasonPayloadHasRatings
+        : (d) => Boolean(d && Array.isArray(d.episodes) && (!d.episodes.length || d.episodes.every(ep => Object.prototype.hasOwnProperty.call(ep, 'vote_average'))));
+
+    return seasons.every((season) => {
+        const cached = seasonDetailsCache.get(`${showId}:${season.numero}`);
+        return Boolean(cached && hasRatingsCheck(cached));
+    });
+}
+
+function refreshEpisodeRatingsChartSection() {
+    const root = document.getElementById('episode-ratings-chart-root');
+    const item = AppState.selectedItem;
+    if (!root || !item || item.tipo !== 'tv') return;
+    const scrollWrap = root.querySelector('.tvst-epchart-scroll');
+    const prevScrollLeft = scrollWrap ? scrollWrap.scrollLeft : 0;
+    root.innerHTML = renderEpisodeRatingsChartSection(item);
+    const nextScrollWrap = root.querySelector('.tvst-epchart-scroll');
+    if (nextScrollWrap && prevScrollLeft > 0) {
+        nextScrollWrap.scrollLeft = prevScrollLeft;
+    }
+}
+
+async function ensureEpisodeChartDataLoaded(item, options = {}) {
+    if (!item || item.tipo !== 'tv') return;
+    const showId = Number(item.id_tmdb);
+    const seasons = getChartSeasonsForShow(item);
+    if (!seasons.length) return;
+
+    const state = syncEpisodeChartStateForItem(item);
+    if (!options.force && checkSeasonsRatingsReady(showId, seasons)) {
+        state.loading = false;
+        state.error = '';
+        return;
+    }
+    if (state.loading) return;
+
+    state.loading = true;
+    state.error = '';
+    refreshEpisodeRatingsChartSection();
+
+    try {
+        const seasonNums = seasons.map(s => Number(s.numero)).filter(n => Number.isFinite(n));
+        if (typeof getSeasonsBatch === 'function') {
+            await getSeasonsBatch(showId, seasonNums, { requireRatings: true });
+        }
+        invalidateOrderedEpisodesCache(showId);
+        if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
+            state.loading = false;
+            state.error = '';
+            refreshEpisodeRatingsChartSection();
+        }
+    } catch (error) {
+        console.warn('[App] Error cargando valoraciones de episodios:', error);
+        if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
+            state.loading = false;
+            state.error = 'No se pudieron cargar las calificaciones de TMDB.';
+            refreshEpisodeRatingsChartSection();
+        }
+    }
+}
+
+function toggleEpisodeRatingsChart(showId) {
+    const item = AppState.selectedItem;
+    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
+    const state = syncEpisodeChartStateForItem(item);
+    state.expanded = !state.expanded;
+    state.touchArmedId = null;
+    if (state.expanded) {
+        const seasons = getChartSeasonsForShow(item);
+        if (seasons.length && !checkSeasonsRatingsReady(Number(showId), seasons)) {
+            void ensureEpisodeChartDataLoaded(item);
+        }
+    }
+    refreshEpisodeRatingsChartSection();
+}
+
+function selectEpisodeChartSeason(showId, seasonKey) {
+    const item = AppState.selectedItem;
+    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
+    const state = syncEpisodeChartStateForItem(item);
+    state.selectedSeason = seasonKey === 'all' ? 'all' : Number(seasonKey);
+    state.inspectedId = null;
+    state.touchArmedId = null;
+    refreshEpisodeRatingsChartSection();
+}
+
+function retryEpisodeRatingsChart(showId) {
+    const item = AppState.selectedItem;
+    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
+    const state = syncEpisodeChartStateForItem(item);
+    state.error = '';
+    void ensureEpisodeChartDataLoaded(item, { force: true });
+}
+
+function buildEpisodeChartDataset(item, selectedSeason = 'all') {
+    const showId = Number(item.id_tmdb);
+    const liveShow = AppState.shows.find(s => Number(s.id_tmdb) === showId) || item;
+    const seasons = getChartSeasonsForShow(item);
+    const spoilerFree = isSpoilerFreeEnabled();
+
+    const seasonTabs = [
+        { key: 'all', label: 'Todas' },
+        ...seasons.map(s => ({
+            key: String(s.numero),
+            label: Number(s.numero) === 0 ? 'Esp.' : `T${Number(s.numero)}`,
+            seasonNumber: Number(s.numero),
+        })),
+    ];
+
+    const filteredSeasons = selectedSeason === 'all'
+        ? seasons
+        : seasons.filter(s => Number(s.numero) === Number(selectedSeason));
+
+    const points = [];
+    for (const season of filteredSeasons) {
+        const sNum = Number(season.numero);
+        const cached = typeof seasonDetailsCache !== 'undefined'
+            ? seasonDetailsCache.get(`${showId}:${sNum}`)
+            : null;
+        const eps = [...(cached?.episodes || [])].sort((a, b) => Number(a.episode_number) - Number(b.episode_number));
+        for (const ep of eps) {
+            const epNum = Number(ep.episode_number);
+            if (!Number.isFinite(epNum) || epNum <= 0) continue;
+            const id = `S${String(sNum).padStart(2, '0')}E${String(epNum).padStart(2, '0')}`;
+            const rawVote = Number(ep.vote_average);
+            const rating = Number.isFinite(rawVote) && rawVote > 0 ? Math.round(rawVote * 10) / 10 : null;
+            const votes = Number(ep.vote_count) || 0;
+            const consumed = isEpisodeConsumed(liveShow, id);
+            const masked = spoilerFree && !consumed;
+            points.push({
+                id,
+                code: id,
+                seasonNumber: sNum,
+                episodeNumber: epNum,
+                name: ep.name || `Episodio ${epNum}`,
+                rating,
+                votes,
+                consumed,
+                masked,
+                aired: isEpisodeAired({ air_date: ep.air_date }),
+                isBest: false,
+                isWorst: false,
+            });
+        }
+    }
+
+    const visibleRated = points.filter(p => !p.masked && p.rating !== null);
+    const avgRating = visibleRated.length
+        ? visibleRated.reduce((acc, p) => acc + p.rating, 0) / visibleRated.length
+        : 0;
+
+    let bestEp = null;
+    let worstEp = null;
+    if (visibleRated.length) {
+        bestEp = visibleRated.reduce((best, p) => (p.rating > best.rating ? p : best), visibleRated[0]);
+        const minEp = visibleRated.reduce((worst, p) => (p.rating < worst.rating ? p : worst), visibleRated[0]);
+        if (visibleRated.length > 1 && minEp.rating < bestEp.rating) {
+            worstEp = minEp;
+        }
+    }
+
+    if (bestEp) bestEp.isBest = true;
+    if (worstEp) worstEp.isWorst = true;
+
+    const totalRatedCount = points.filter(p => p.rating !== null).length;
+    const maskedCount = points.filter(p => p.masked).length;
+
+    return {
+        seasons,
+        seasonTabs,
+        points,
+        visibleRated,
+        avgRating,
+        bestEp,
+        worstEp,
+        totalRatedCount,
+        maskedCount,
+        spoilerFree,
+    };
+}
+
+function buildMonotoneCurvePath(coords, minY, maxY) {
+    if (!coords.length) return '';
+    if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    const clampY = (y) => Math.max(minY, Math.min(maxY, y));
+    const n = coords.length;
+    const dxs = [];
+    const dys = [];
+    const slopes = [];
+    for (let i = 0; i < n - 1; i += 1) {
+        const dx = coords[i + 1].x - coords[i].x;
+        const dy = coords[i + 1].y - coords[i].y;
+        dxs.push(dx);
+        dys.push(dy);
+        slopes.push(dx !== 0 ? dy / dx : 0);
+    }
+
+    const tangents = new Array(n).fill(0);
+    tangents[0] = slopes[0];
+    tangents[n - 1] = slopes[n - 2];
+    for (let i = 1; i < n - 1; i += 1) {
+        if (slopes[i - 1] * slopes[i] <= 0) {
+            tangents[i] = 0;
+        } else {
+            const dxPrev = dxs[i - 1];
+            const dxNext = dxs[i];
+            const common = dxPrev + dxNext;
+            tangents[i] = (3 * common) / ((common + dxNext) / slopes[i - 1] + (common + dxPrev) / slopes[i]);
+        }
+    }
+
+    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    for (let i = 0; i < n - 1; i += 1) {
+        const p0 = coords[i];
+        const p1 = coords[i + 1];
+        const dx = dxs[i] / 3;
+        const cp1x = p0.x + dx;
+        const cp1y = clampY(p0.y + tangents[i] * dx);
+        const cp2x = p1.x - dx;
+        const cp2y = clampY(p1.y - tangents[i + 1] * dx);
+        d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+}
+
+function formatChartVotes(votes) {
+    const n = Number(votes) || 0;
+    if (n <= 0) return '';
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k votos`;
+    return `${n} votos`;
+}
+
+function renderEpisodeChartInspectorMarkup(dataset, inspectedId, showId) {
+    const point = dataset.points.find(p => p.id === inspectedId);
+    if (!point) {
+        const hint = dataset.spoilerFree
+            ? 'Toca o pasa el cursor por un punto. Los episodios no vistos permanecen ocultos.'
+            : 'Toca o pasa el cursor por un punto para ver el detalle del episodio.';
+        return `<p class="tvst-epchart-inspector-empty">${escapeHtml(hint)}</p>`;
+    }
+
+    const titleText = point.masked
+        ? 'Episodio oculto (Sin spoilers)'
+        : point.name;
+    const scoreText = point.masked
+        ? 'Nota oculta'
+        : (point.rating !== null ? `★ ${point.rating.toFixed(1)}` : 'Sin nota');
+    const votesText = point.masked ? '' : formatChartVotes(point.votes);
+    const statusBadge = !point.masked && point.isBest
+        ? '<span class="tvst-epchart-tag is-best">Mejor</span>'
+        : (!point.masked && point.isWorst ? '<span class="tvst-epchart-tag is-worst">Peor</span>' : '');
+
+    return `
+        <div class="tvst-epchart-inspector-main">
+            <div class="tvst-epchart-inspector-top">
+                <span class="tvst-epchart-inspector-code">${escapeHtml(point.code)}</span>
+                <span class="tvst-epchart-inspector-title">${escapeHtml(titleText)}</span>
+                ${statusBadge}
+            </div>
+            <div class="tvst-epchart-inspector-meta">
+                <span class="${point.masked ? 'is-masked' : (point.isBest ? 'is-best' : (point.isWorst ? 'is-worst' : 'is-score'))}">${escapeHtml(scoreText)}</span>
+                ${votesText ? `<span aria-hidden="true">·</span><span>${escapeHtml(votesText)}</span>` : ''}
+                ${point.consumed ? '<span aria-hidden="true">·</span><span class="is-watched">Visto</span>' : ''}
+            </div>
+        </div>
+        <button type="button" class="tvst-epchart-open-btn" onclick="openEpisodeDetail(${showId}, '${escapeHtml(point.id)}')">Ver episodio</button>
+    `;
+}
+
+function updateEpisodeChartInspectorDom(showId, episodeId) {
+    const item = AppState.selectedItem;
+    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
+    const state = syncEpisodeChartStateForItem(item);
+    state.inspectedId = episodeId;
+
+    const dataset = buildEpisodeChartDataset(item, state.selectedSeason);
+    const inspectorEl = document.getElementById(`tvst-epchart-inspector-${showId}`);
+    if (inspectorEl) {
+        inspectorEl.innerHTML = renderEpisodeChartInspectorMarkup(dataset, episodeId, showId);
+    }
+
+    const root = document.getElementById('episode-ratings-chart-root');
+    if (!root) return;
+    const svg = root.querySelector('.tvst-epchart-svg');
+    if (!svg) return;
+
+    const nodes = svg.querySelectorAll('.tvst-chart-node');
+    let activeX = null;
+    nodes.forEach((node) => {
+        const match = node.getAttribute('data-ep-id') === episodeId;
+        node.classList.toggle('is-active', match);
+        if (match) {
+            activeX = node.getAttribute('data-x');
+        }
+    });
+
+    const crosshair = svg.querySelector('.tvst-chart-crosshair');
+    if (crosshair) {
+        if (activeX !== null) {
+            crosshair.setAttribute('x1', activeX);
+            crosshair.setAttribute('x2', activeX);
+            crosshair.classList.remove('hidden');
+        } else {
+            crosshair.classList.add('hidden');
+        }
+    }
+}
+
+function onEpisodeChartPointEnter(event, showId, episodeId) {
+    if (event?.pointerType === 'touch') return;
+    updateEpisodeChartInspectorDom(showId, episodeId);
+}
+
+function onEpisodeChartPointFocus(showId, episodeId) {
+    updateEpisodeChartInspectorDom(showId, episodeId);
+}
+
+function onEpisodeChartPointClick(event, showId, episodeId) {
+    const item = AppState.selectedItem;
+    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
+    const state = syncEpisodeChartStateForItem(item);
+    const isTouchLike = event?.pointerType === 'touch'
+        || (typeof window.matchMedia === 'function' && window.matchMedia('(hover: none) and (pointer: coarse)').matches && event?.pointerType !== 'mouse');
+
+    if (isTouchLike) {
+        if (state.touchArmedId === episodeId && state.inspectedId === episodeId) {
+            state.touchArmedId = null;
+            void openEpisodeDetail(showId, episodeId);
+            return;
+        }
+        state.touchArmedId = episodeId;
+        updateEpisodeChartInspectorDom(showId, episodeId);
+        return;
+    }
+
+    updateEpisodeChartInspectorDom(showId, episodeId);
+    void openEpisodeDetail(showId, episodeId);
+}
+
+function renderEpisodeRatingsSvg(dataset, state, showId) {
+    const { points, avgRating } = dataset;
+    const n = points.length;
+    const padTop = 26;
+    const plotHeight = 148;
+    const padBottom = 34;
+    const svgHeight = padTop + plotHeight + padBottom;
+    const baselineY = padTop + plotHeight;
+    const maskedY = baselineY - 6;
+
+    const isAllView = state.selectedSeason === 'all';
+    const padX = 24;
+    const stepX = n <= 10 ? 34 : n <= 18 ? 28 : n <= 40 ? 22 : 18;
+    const svgWidth = Math.max(300, padX * 2 + Math.max(0, n - 1) * stepX);
+
+    const xOf = (idx) => {
+        if (n <= 1) return svgWidth / 2;
+        return padX + idx * ((svgWidth - padX * 2) / (n - 1));
+    };
+    const yOf = (rating) => {
+        const clamped = Math.max(0, Math.min(10, Number(rating) || 0));
+        return padTop + ((10 - clamped) / 10) * plotHeight;
+    };
+
+    const yTicks = [10, 8, 6, 4, 2, 0];
+    const gradId = `tvst-epchart-grad-${showId}-${String(state.selectedSeason).replace(/[^a-z0-9_-]/gi, '')}`;
+
+    // Season bands & dividers for "Todas"
+    let seasonDecorHtml = '';
+    if (isAllView && n > 0) {
+        const groups = [];
+        points.forEach((p, idx) => {
+            const last = groups[groups.length - 1];
+            if (!last || last.seasonNumber !== p.seasonNumber) {
+                groups.push({ seasonNumber: p.seasonNumber, startIdx: idx, endIdx: idx });
+            } else {
+                last.endIdx = idx;
+            }
+        });
+        seasonDecorHtml = groups.map((g, gIdx) => {
+            const xStart = gIdx === 0 ? 0 : (xOf(g.startIdx - 1) + xOf(g.startIdx)) / 2;
+            const xEnd = gIdx === groups.length - 1 ? svgWidth : (xOf(g.endIdx) + xOf(g.endIdx + 1)) / 2;
+            const centerX = (xStart + xEnd) / 2;
+            const label = g.seasonNumber === 0 ? 'Esp.' : `T${g.seasonNumber}`;
+            const bandClass = gIdx % 2 === 1 ? 'tvst-chart-season-band' : 'tvst-chart-season-band-alt';
+            const divider = gIdx > 0
+                ? `<line x1="${xStart.toFixed(1)}" y1="${padTop}" x2="${xStart.toFixed(1)}" y2="${(baselineY + 18).toFixed(1)}" class="tvst-chart-season-divider" />`
+                : '';
+            const bandW = Math.max(0, xEnd - xStart);
+            return `
+                <rect x="${xStart.toFixed(1)}" y="${padTop}" width="${bandW.toFixed(1)}" height="${plotHeight}" class="${bandClass}" />
+                ${divider}
+                ${bandW >= 20 ? `<text x="${centerX.toFixed(1)}" y="${(baselineY + 21).toFixed(1)}" text-anchor="middle" class="tvst-chart-x-season-label">${escapeHtml(label)}</text>` : ''}
+            `;
+        }).join('');
+    } else if (n > 0) {
+        const labelStep = n <= 14 ? 1 : n <= 26 ? 2 : n <= 50 ? 5 : 10;
+        seasonDecorHtml = points.map((p, idx) => {
+            const showTick = idx === 0 || idx === n - 1 || p.episodeNumber % labelStep === 0;
+            if (!showTick) return '';
+            const cx = xOf(idx);
+            return `<text x="${cx.toFixed(1)}" y="${(baselineY + 21).toFixed(1)}" text-anchor="middle" class="tvst-chart-x-ep-label">E${p.episodeNumber}</text>`;
+        }).join('');
+    }
+
+    // Horizontal grid lines
+    const gridHtml = yTicks.map((val) => {
+        const y = yOf(val);
+        return `<line x1="0" y1="${y.toFixed(1)}" x2="${svgWidth}" y2="${y.toFixed(1)}" class="tvst-chart-grid-line${val === 0 ? ' is-base' : ''}" />`;
+    }).join('');
+
+    // Average line
+    const avgHtml = avgRating > 0 ? (() => {
+        const avgY = yOf(avgRating);
+        return `
+            <line x1="0" y1="${avgY.toFixed(1)}" x2="${svgWidth}" y2="${avgY.toFixed(1)}" class="tvst-chart-avg-line" />
+            <text x="${(svgWidth - 6).toFixed(1)}" y="${Math.max(padTop + 10, avgY - 4).toFixed(1)}" text-anchor="end" class="tvst-chart-avg-label">Media ${avgRating.toFixed(1)}</text>
+        `;
+    })() : '';
+
+    // Contiguous curve segments across unmasked rated episodes
+    const runs = [];
+    let currentRun = [];
+    points.forEach((p, idx) => {
+        if (!p.masked && p.rating !== null) {
+            currentRun.push({ x: xOf(idx), y: yOf(p.rating) });
+        } else if (currentRun.length) {
+            runs.push(currentRun);
+            currentRun = [];
+        }
+    });
+    if (currentRun.length) runs.push(currentRun);
+
+    const curvesHtml = runs.map((run) => {
+        if (run.length < 2) return '';
+        const lineD = buildMonotoneCurvePath(run, padTop, baselineY);
+        const first = run[0];
+        const last = run[run.length - 1];
+        const areaD = `${lineD} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+        return `
+            <path d="${areaD}" fill="url(#${gradId})" class="tvst-chart-area" />
+            <path d="${lineD}" class="tvst-chart-line" />
+        `;
+    }).join('');
+
+    // Inspected point crosshair
+    const inspectedIdx = points.findIndex(p => p.id === state.inspectedId);
+    const crosshairX = inspectedIdx >= 0 ? xOf(inspectedIdx) : 0;
+    const crosshairHtml = `<line x1="${crosshairX.toFixed(1)}" y1="${padTop}" x2="${crosshairX.toFixed(1)}" y2="${baselineY}" class="tvst-chart-crosshair${inspectedIdx >= 0 ? '' : ' hidden'}" />`;
+
+    // Interactive points
+    const nodesHtml = points.map((p, idx) => {
+        const cx = xOf(idx);
+        const hasVisibleScore = !p.masked && p.rating !== null;
+        const cy = hasVisibleScore ? yOf(p.rating) : maskedY;
+        const isActive = state.inspectedId === p.id;
+        const dotR = (p.isBest || p.isWorst) ? 5.5 : (hasVisibleScore ? 3.8 : 3.2);
+        const stateClasses = [
+            'tvst-chart-node',
+            p.masked ? 'is-masked' : (p.rating === null ? 'is-unrated' : 'is-rated'),
+            p.consumed ? 'is-consumed' : '',
+            p.isBest ? 'is-best' : '',
+            p.isWorst ? 'is-worst' : '',
+            isActive ? 'is-active' : '',
+        ].filter(Boolean).join(' ');
+
+        let callout = '';
+        if (p.isBest && hasVisibleScore) {
+            const labelY = cy - 11 < padTop + 10 ? cy + 17 : cy - 11;
+            callout = `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" class="tvst-chart-peak-label is-best">Máx ${p.rating.toFixed(1)}</text>`;
+        } else if (p.isWorst && hasVisibleScore) {
+            const labelY = cy + 17 > baselineY - 4 ? cy - 11 : cy + 17;
+            callout = `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" class="tvst-chart-peak-label is-worst">Mín ${p.rating.toFixed(1)}</text>`;
+        }
+
+        const ariaDesc = p.masked
+            ? `${p.code}: Episodio oculto por modo sin spoilers`
+            : `${p.code} ${p.name}: ${p.rating !== null ? p.rating.toFixed(1) : 'Sin nota'}`;
+
+        return `
+            <g class="${stateClasses}" data-ep-id="${escapeHtml(p.id)}" data-x="${cx.toFixed(1)}">
+                ${(p.isBest || p.isWorst) ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="9.5" class="tvst-chart-halo" />` : ''}
+                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7.5" class="tvst-chart-active-ring" />
+                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${dotR}" class="tvst-chart-dot" />
+                ${callout}
+                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15"
+                    class="tvst-chart-hitbox"
+                    tabindex="0"
+                    role="button"
+                    aria-label="${escapeHtml(ariaDesc)}"
+                    onpointerenter="onEpisodeChartPointEnter(event, ${showId}, '${escapeHtml(p.id)}')"
+                    onfocus="onEpisodeChartPointFocus(${showId}, '${escapeHtml(p.id)}')"
+                    onclick="onEpisodeChartPointClick(event, ${showId}, '${escapeHtml(p.id)}')"
+                    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();onEpisodeChartPointClick(event, ${showId}, '${escapeHtml(p.id)}');}" />
+            </g>
+        `;
+    }).join('');
+
+    const yAxisLabelsHtml = yTicks.map((val) => {
+        const topPct = (yOf(val) / svgHeight) * 100;
+        return `<span class="tvst-epchart-y-tick" style="top:${topPct.toFixed(2)}%">${val}</span>`;
+    }).join('');
+
+    return `
+        <div class="tvst-epchart-frame">
+            <div class="tvst-epchart-y-axis" style="height:${svgHeight}px" aria-hidden="true">
+                ${yAxisLabelsHtml}
+            </div>
+            <div class="tvst-epchart-scroll">
+                <svg class="tvst-epchart-svg" width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" role="img" aria-label="Gráfica de valoraciones por episodio">
+                    <defs>
+                        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="var(--tvst-accent)" stop-opacity="0.24" />
+                            <stop offset="100%" stop-color="var(--tvst-accent)" stop-opacity="0.01" />
+                        </linearGradient>
+                    </defs>
+                    ${seasonDecorHtml}
+                    ${gridHtml}
+                    ${avgHtml}
+                    ${crosshairHtml}
+                    ${curvesHtml}
+                    ${nodesHtml}
+                </svg>
+            </div>
+        </div>
+    `;
+}
+
+function renderEpisodeRatingsChartSection(item) {
+    if (!item || item.tipo !== 'tv') return '';
+    const displayMode = getEpisodeChartDisplayMode();
+    if (displayMode === 'hidden') return '';
+
+    const showId = Number(item.id_tmdb);
+    const state = syncEpisodeChartStateForItem(item);
+    const chevronDown = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+    const chevronUp = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>`;
+    const chartIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>`;
+
+    if (!state.expanded) {
+        return `
+            <div class="tvst-info-section tvst-epchart-section">
+                <button type="button" class="tvst-epchart-toggle" aria-expanded="false" onclick="toggleEpisodeRatingsChart(${showId})">
+                    <span class="tvst-epchart-toggle-label">
+                        ${chartIcon}
+                        <span>Calificaciones por episodio</span>
+                    </span>
+                    <span class="tvst-epchart-toggle-action">
+                        <span>Ampliar</span>
+                        ${chevronDown}
+                    </span>
+                </button>
+            </div>
+        `;
+    }
+
+    const seasons = getChartSeasonsForShow(item);
+    if (!seasons.length) {
+        return `
+            <div class="tvst-info-section tvst-epchart-section">
+                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
+                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
+                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
+                </button>
+                <div class="tvst-epchart-panel">
+                    <p class="tvst-epchart-empty">No hay temporadas disponibles para esta serie.</p>
+                </div>
+            </div>
+        `;
+    }
+
+    const ready = checkSeasonsRatingsReady(showId, seasons);
+    if (!ready && !state.error) {
+        if (!state.loading) {
+            queueMicrotask(() => {
+                if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
+                    void ensureEpisodeChartDataLoaded(AppState.selectedItem);
+                }
+            });
+        }
+        return `
+            <div class="tvst-info-section tvst-epchart-section">
+                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
+                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
+                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
+                </button>
+                <div class="tvst-epchart-panel">
+                    <div class="tvst-epchart-skeleton" aria-busy="true" aria-label="Cargando gráfica de calificaciones">
+                        <div class="tvst-epchart-skel-line"></div>
+                        <div class="tvst-epchart-skel-canvas"></div>
+                        <p class="tvst-epchart-loading-text">Cargando valoraciones de TMDB…</p>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    if (state.error) {
+        return `
+            <div class="tvst-info-section tvst-epchart-section">
+                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
+                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
+                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
+                </button>
+                <div class="tvst-epchart-panel">
+                    <div class="tvst-epchart-error">
+                        <p>${escapeHtml(state.error)}</p>
+                        <button type="button" class="tvst-epchart-retry-btn" onclick="retryEpisodeRatingsChart(${showId})">Reintentar</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const dataset = buildEpisodeChartDataset(item, state.selectedSeason);
+    const { seasonTabs, points, visibleRated, avgRating, bestEp, worstEp, spoilerFree, maskedCount } = dataset;
+
+    let metricsHtml = '';
+    if (visibleRated.length) {
+        const parts = [
+            `<span>Media <strong>${avgRating.toFixed(1)}</strong></span>`,
+            bestEp ? `<span class="tvst-epchart-metric-best">Mejor ${escapeHtml(bestEp.code)} (${bestEp.rating.toFixed(1)})</span>` : '',
+            worstEp ? `<span class="tvst-epchart-metric-worst">Peor ${escapeHtml(worstEp.code)} (${worstEp.rating.toFixed(1)})</span>` : '',
+            `<span>${visibleRated.length} puntuados</span>`,
+        ].filter(Boolean);
+        metricsHtml = parts.join('<span aria-hidden="true"> · </span>');
+    } else if (spoilerFree && maskedCount > 0) {
+        metricsHtml = `<span>${maskedCount} episodios ocultos por Modo sin spoilers</span>`;
+    } else {
+        metricsHtml = '<span>Sin valoraciones disponibles todavía</span>';
+    }
+
+    const tabsHtml = `
+        <div class="tvst-epchart-seasons" role="tablist" aria-label="Filtrar gráfica por temporada">
+            ${seasonTabs.map((tab) => {
+                const isActive = String(state.selectedSeason) === String(tab.key);
+                return `<button type="button" role="tab" aria-selected="${isActive ? 'true' : 'false'}" class="tvst-epchart-season-btn${isActive ? ' is-active' : ''}" onclick="selectEpisodeChartSeason(${showId}, '${escapeHtml(tab.key)}')">${escapeHtml(tab.label)}</button>`;
+            }).join('')}
+        </div>
+    `;
+
+    const hasAnyRenderablePoints = points.length > 0 && (visibleRated.length > 0 || (spoilerFree && maskedCount > 0));
+
+    return `
+        <div class="tvst-info-section tvst-epchart-section">
+            <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
+                <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
+                <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
+            </button>
+            <div class="tvst-epchart-panel">
+                <div class="tvst-epchart-metrics">${metricsHtml}</div>
+                ${tabsHtml}
+                ${hasAnyRenderablePoints ? `
+                    ${renderEpisodeRatingsSvg(dataset, state, showId)}
+                    <div id="tvst-epchart-inspector-${showId}" class="tvst-epchart-inspector">
+                        ${renderEpisodeChartInspectorMarkup(dataset, state.inspectedId, showId)}
+                    </div>
+                    <div class="tvst-epchart-legend">
+                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-accent"></span>Curva de notas</span>
+                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-best"></span>Mejor episodio</span>
+                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-worst"></span>Peor episodio</span>
+                        ${spoilerFree && maskedCount > 0 ? '<span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-masked"></span>Oculto (sin spoilers)</span>' : ''}
+                    </div>
+                ` : `
+                    <p class="tvst-epchart-empty">Esta serie aún no tiene suficientes calificaciones por episodio en TMDB.</p>
+                `}
+            </div>
+        </div>
+    `;
+}
+
+window.toggleEpisodeRatingsChart = toggleEpisodeRatingsChart;
+window.selectEpisodeChartSeason = selectEpisodeChartSeason;
+window.retryEpisodeRatingsChart = retryEpisodeRatingsChart;
+window.onEpisodeChartPointEnter = onEpisodeChartPointEnter;
+window.onEpisodeChartPointFocus = onEpisodeChartPointFocus;
+window.onEpisodeChartPointClick = onEpisodeChartPointClick;
 
 console.log('[App] app.js cargado');
