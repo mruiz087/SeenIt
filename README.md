@@ -43,8 +43,8 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
 
 ### Técnica e idioma
 - **Multi-idioma (`i18n.js`):** Castellano (`es`), Euskara (`eu`), Català (`ca`), Galego (`gl`) e English (`en`).
-- **PWA instalable (`sw.js` `v0.118`):** caché del shell, banner «Nueva versión disponible» y **notificaciones locales/segundo plano** de estrenos mediante IndexedDB + `periodicsync`.
-- **Servidor Node/Express (`server.js`):** `/config.js` dinámico, rutas legales públicas (`/privacidad`, `/terminos`), proxy `/api/tmdb/*` con caché LRU + *dedup in-flight*, y proxy `/api/tmdb-image` para Canvas Wrapped.
+- **PWA instalable (`sw.js` `v0.119` + hash automático de Vite):** caché inmutable para `/assets/*`, *network-first* para el shell HTML, banner «Nueva versión disponible» y **notificaciones locales/segundo plano** de estrenos mediante IndexedDB + `periodicsync`.
+- **Servidor Node/Express (`server.js`):** sirve `dist/` en producción (o raíz en desarrollo), `/config.js` dinámico, rutas legales públicas (`/privacidad`, `/terminos`), proxy `/api/tmdb/*` con caché LRU + *dedup in-flight*, y proxy `/api/tmdb-image` para Canvas Wrapped.
 
 ---
 
@@ -53,12 +53,14 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
 | Pieza | Uso |
 |---|---|
 | HTML / CSS / JS vanilla | UI, estado (`AppState`), SVG charts, Canvas Wrapped (`index.html`, `styles.css`, `app.js`) |
+| `src/core/*` + `src/main.js` | Módulos ES puros (normalización, merge LWW, progreso, gráfica de episodios, parsers) |
 | `i18n.js` | Internacionalización en 5 idiomas |
 | `tmdb-service.js` | Cliente TMDB, normalización y caché IndexedDB de temporadas (`seenit_tmdb_cache_db`) |
 | `drive-service.js` | Auth Google Identity Services + Drive API (`drive.file` → `tv_showtime_data.json`) |
 | `migration-service.js` | Importador y exportador universal multi-plataforma |
+| Vite + Vitest + Playwright | Build minificado con *hashes* en `dist/`, tests unitarios (`tests/unit/`) y E2E (`tests/e2e/`) |
 | `server.js` (Express) | Estáticos, `/config.js`, `/privacidad`, `/terminos`, `/api/tmdb/*` y `/api/tmdb-image` |
-| `sw.js` + `manifest.json` | Service Worker (`v0.118`), caché shell y notificaciones locales |
+| `sw.js` + `manifest.json` | Service Worker (`v0.119` / hash Vite), caché shell y notificaciones locales |
 
 ---
 
@@ -76,10 +78,13 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
    ```
    *(Opcionalmente, también soporta `config.js` basado en `config.example.js` como fallback local.)*
 3. En Google Cloud Console, configura un **OAuth 2.0 Client ID (Aplicación web)** con `Google Drive API` habilitada y añade `http://localhost:3000` (y tu dominio de producción) en **Orígenes JavaScript autorizados**.
-4. Inicia el servidor y valida sintaxis:
+4. Inicia, valida sintaxis, tests y build:
    ```bash
    npm run lint
-   npm run dev
+   npm test
+   npm run build
+   npm run test:e2e
+   npm run dev        # o npm start tras npm run build
    ```
 5. Abre `http://localhost:3000`.
 
@@ -92,10 +97,13 @@ Cada persona elige entre usar **modo local sin cuenta** o iniciar sesión con **
 | `index.html` | Shell HTML, 5 vistas principales y modales |
 | `styles.css` | Sistema visual oscuro `--tvst-*`, temas desbloqueables y componentes |
 | `i18n.js` | Diccionarios y motor de traducción (`es`, `eu`, `ca`, `gl`, `en`) |
+| `src/` | Punto de entrada (`src/main.js`) y módulos ES puros (`src/core/*`) |
 | `app.js` | Lógica principal, vistas, gráfica de episodios, gamificación, Wrapped y sync |
 | `tmdb-service.js` | Cliente TMDB y caché IndexedDB de temporadas |
 | `drive-service.js` | OAuth GIS y lectura/escritura en Google Drive |
 | `migration-service.js` | Importación y exportación universal |
+| `vite.config.mjs` / `vitest.config.mjs` / `playwright.config.mjs` | Build minificado/hashing (`dist/`), unit tests y E2E |
+| `tests/` | Suite unitaria (Vitest) y flujo smoke E2E (Playwright) |
 | `server.js` | Servidor Express + proxy TMDB + `/config.js` |
 | `sw.js` / `manifest.json` / `icons/` | PWA y notificaciones locales |
 | `vercel.json` | Configuración de despliegue Node en Vercel |

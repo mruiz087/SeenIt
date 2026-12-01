@@ -56,10 +56,19 @@ let gisLoadPromise = null;
 let pendingTokenResolve = null;
 let pendingTokenReject = null;
 let pendingTokenTimer = null;
+let pendingTokenIsSilent = false;
 let findOrCreatePromise = null;
 
 function isDriveServiceReady() {
     return Boolean(gisInited && tokenClient);
+}
+
+function hasUserActivationForPopup() {
+    if (typeof navigator === 'undefined') return false;
+    if (navigator.userActivation) {
+        return Boolean(navigator.userActivation.isActive);
+    }
+    return false;
 }
 
 function clearPendingTokenRequest() {
@@ -67,6 +76,7 @@ function clearPendingTokenRequest() {
         clearTimeout(pendingTokenTimer);
         pendingTokenTimer = null;
     }
+    pendingTokenIsSilent = false;
     pendingTokenResolve = null;
     pendingTokenReject = null;
 }
@@ -129,18 +139,16 @@ async function restoreAccessToken() {
     accessToken = persisted.accessToken;
     tokenExpiresAt = persisted.expiresAt;
 
-    if (!isTokenFresh()) {
-        try {
-            await ensureValidAccessToken({ interactive: false });
-        } catch (error) {
-            console.warn('[Drive] Renovación silenciosa al restaurar falló:', error);
-            accessToken = null;
-            tokenExpiresAt = 0;
-            clearPersistedDriveToken();
-        }
-    } else {
+    // GIS siempre abre popup incluso con prompt='none'; al arrancar sin gesto de usuario
+    // solo restauramos si el token sigue vigente y limpiamos el caducado sin abrir popups.
+    if (isTokenFresh(60 * 1000)) {
         console.log('[Drive] Token restaurado desde localStorage');
+        return;
     }
+
+    accessToken = null;
+    tokenExpiresAt = 0;
+    clearPersistedDriveToken();
 }
 
 function loadGIS() {
@@ -172,8 +180,13 @@ function loadGIS() {
                 },
                 error_callback: (err) => {
                     const rejectFn = pendingTokenReject;
+                    const wasSilent = pendingTokenIsSilent;
                     clearPendingTokenRequest();
-                    console.error('[Drive] Error de popup/GIS:', err);
+                    if (wasSilent) {
+                        console.warn('[Drive] Renovación silenciosa bloqueada o cancelada:', formatDriveError(err));
+                    } else {
+                        console.error('[Drive] Error de popup/GIS:', err);
+                    }
                     rejectFn?.(err || new Error('popup_failed'));
                 },
             });
@@ -241,6 +254,7 @@ function requestAccessToken(prompt) {
         pendingTokenReject = reject;
 
         const isSilent = prompt === 'none';
+        pendingTokenIsSilent = isSilent;
         pendingTokenTimer = setTimeout(() => {
             const rejectFn = pendingTokenReject;
             clearPendingTokenRequest();
@@ -278,6 +292,16 @@ async function ensureValidAccessToken(options = {}) {
             }
             throw err;
         }
+    }
+
+    // Si aún es válido (>15s) y no hay gesto de usuario, seguir usándolo sin lanzar popup bloqueado
+    if (!hasUserActivationForPopup()) {
+        if (isTokenFresh(15 * 1000)) {
+            return { access_token: accessToken };
+        }
+        const err = new Error('Sesión de Drive caducada (requiere gesto de usuario)');
+        err.code = 'USER_ACTIVATION_REQUIRED';
+        throw err;
     }
 
     if (renewPromise) {
@@ -361,6 +385,12 @@ async function withDriveAuth(operation) {
     } catch (error) {
         const status = error?.status || error?.result?.error?.code || error?.code;
         if (status === 401 || status === 403) {
+            if (!hasUserActivationForPopup()) {
+                accessToken = null;
+                tokenExpiresAt = 0;
+                clearPersistedDriveToken();
+                throw error;
+            }
             await ensureValidAccessToken({ interactive: true });
             return operation();
         }

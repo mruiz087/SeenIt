@@ -6,8 +6,8 @@
  * - APIs externas: red directa
  */
 
-const STATIC_CACHE = 'seenit-static-v0.118';
-const DYNAMIC_CACHE = 'seenit-dynamic-v0.118';
+const STATIC_CACHE = 'seenit-static-v0.119';
+const DYNAMIC_CACHE = 'seenit-dynamic-v0.119';
 
 const STATIC_FILES = [
     './',
@@ -15,6 +15,12 @@ const STATIC_FILES = [
     './manifest.json',
     './styles.css',
     './i18n.js',
+    './src/main.js',
+    './src/core/normalizers.js',
+    './src/core/merge.js',
+    './src/core/progress.js',
+    './src/core/episode-chart.js',
+    './src/core/migration-parsers.js',
     './app.js',
     './migration-service.js',
     './drive-service.js',
@@ -34,13 +40,21 @@ function normalizePathname(pathname) {
     return pathname.replace(/^\//, '').replace(/\/$/, '') || '';
 }
 
+function isHtmlShellPath(pathname) {
+    const path = normalizePathname(pathname);
+    return path === '' || path === 'index.html';
+}
+
+function isHashedViteAsset(pathname) {
+    const path = normalizePathname(pathname);
+    return path.startsWith('assets/');
+}
+
 function isExactStaticFile(pathname) {
     const path = normalizePathname(pathname);
+    if (isHtmlShellPath(pathname)) return false;
     return STATIC_FILES.some((file) => {
         const normalizedFile = file.replace(/^\.\//, '').replace(/\/$/, '');
-        if (normalizedFile === '') {
-            return path === '' || path === 'index.html';
-        }
         return normalizedFile === path;
     });
 }
@@ -105,8 +119,7 @@ self.addEventListener('fetch', (event) => {
     if (url.origin.includes('api.themoviedb.org')
         || url.origin.includes('image.tmdb.org')
         || url.origin.includes('googleapis.com')
-        || url.origin.includes('accounts.google.com')
-        || url.origin.includes('cdn.tailwindcss.com')) {
+        || url.origin.includes('accounts.google.com')) {
         event.respondWith(fetch(event.request));
         return;
     }
@@ -127,6 +140,16 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    if (event.request.mode === 'navigate' || isHtmlShellPath(pathname)) {
+        event.respondWith(networkFirstStrategy(event.request, STATIC_CACHE));
+        return;
+    }
+
+    if (isHashedViteAsset(pathname)) {
+        event.respondWith(cacheFirstImmutable(event.request, STATIC_CACHE));
+        return;
+    }
+
     if (isExactStaticFile(pathname)) {
         event.respondWith(cacheFirstStrategy(event.request, STATIC_CACHE));
         return;
@@ -134,6 +157,16 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith(networkFirstStrategy(event.request, DYNAMIC_CACHE));
 });
+
+async function cacheFirstImmutable(request, cacheName) {
+    const cachedResponse = await caches.match(request);
+    if (cachedResponse) return cachedResponse;
+    try {
+        return await fetchAndCache(request, cacheName);
+    } catch (_) {
+        return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
+    }
+}
 
 async function cacheFirstStrategy(request, cacheName) {
     try {

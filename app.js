@@ -8,6 +8,64 @@
  * - Sincronización con Google Drive
  */
 
+import {
+    VALID_START_TABS,
+    VALID_INACTIVITY_DAYS,
+    VALID_PREV_EP_RULES,
+    VALID_NOTIFY_HOURS,
+    VALID_GAMIF_THEMES,
+    VALID_POSTER_STYLES,
+    PROVIDER_COUNTRIES,
+    VALID_PROVIDER_COUNTRIES,
+    FEATURED_PROVIDERS,
+    PROVIDER_OTHER,
+    DEFAULT_PREFERENCES,
+    nowIso,
+    normalizeStatus,
+    normalizeProviderName,
+    normalizePreferences,
+    normalizeDeletedIds,
+    normalizeDeletedListIds,
+    getSelectorItemKey,
+    normalizeDeletedSelectorKeys,
+    normalizeStoredMovie,
+    normalizeStoredShow,
+    normalizeStoredList,
+    normalizeStoredSelectorItem,
+    normalizeGamificationState,
+    cloneGamificationState,
+} from './src/core/normalizers.js';
+import {
+    libraryItemCount,
+    parseModifiedMs,
+    itemUpdatedMs,
+    pickNewerByUpdatedAt,
+    mergeMovieOrShow,
+    mergeTombstoneLists,
+    mergeDeletedIds,
+    isItemTombstoned,
+    isListTombstoned,
+    isSelectorTombstoned,
+    mergePreferencesLww,
+    mergeGamificationState,
+    mergeLibraries,
+} from './src/core/merge.js';
+import {
+    getOfficialStatus,
+    isEpisodeSkipped,
+    isEpisodeWatched,
+    isEpisodeConsumed,
+    isEpisodeAired,
+    getShowProgressInfo,
+    needsProfileStatusReconcile,
+} from './src/core/progress.js';
+import {
+    getChartSeasonsForShow as getChartSeasonsForShowCore,
+    buildEpisodeChartDataset as buildEpisodeChartDatasetCore,
+    buildMonotoneCurvePath,
+    formatChartVotes,
+} from './src/core/episode-chart.js';
+
 // ============================================
 // ESTADO GLOBAL
 // ============================================
@@ -97,55 +155,6 @@ const AppState = {
     },
 };
 
-const VALID_START_TABS = new Set(['series', 'movies', 'explore', 'profile']);
-const VALID_INACTIVITY_DAYS = new Set([7, 14, 30, 60]);
-const VALID_PREV_EP_RULES = new Set(['ask', 'always', 'never']);
-const VALID_NOTIFY_HOURS = new Set(['08:00', '10:00', '12:00', '15:00', '18:00', '20:00']);
-const VALID_GAMIF_THEMES = new Set(['default', 'oled', 'cinema', 'neon', 'emerald', 'terracotta', 'crimson', 'royal', 'solaris', 'platinum', 'imperial']);
-const VALID_POSTER_STYLES = new Set([
-    'default',
-    'glass',
-    'cinema_glow',
-    'matte_film',
-    'collector',
-    'holo_foil',
-    'legend',
-    'archive_gold',
-]);
-const PROVIDER_COUNTRIES = [
-    { code: 'ES', label: 'España (ES)' },
-    { code: 'MX', label: 'México (MX)' },
-    { code: 'AR', label: 'Argentina (AR)' },
-    { code: 'CO', label: 'Colombia (CO)' },
-    { code: 'CL', label: 'Chile (CL)' },
-    { code: 'US', label: 'EE. UU. (US)' },
-];
-const VALID_PROVIDER_COUNTRIES = new Set(PROVIDER_COUNTRIES.map(c => c.code));
-
-const DEFAULT_PREFERENCES = {
-    startTab: 'series',
-    spoilerFree: false,
-    includeSpecials: false,
-    inactivityDays: 14,
-    previousEpisodesRule: 'ask',
-    showMoviePosterTitles: false,
-    showMoviePosterRatings: false,
-    providerCountry: 'ES',
-    mySubscriptions: [],
-    showTrailers: true,
-    showUpcomingMiniCalendar: true,
-    notificationsEnabled: false,
-    notifyEpisodeReleases: true,
-    notifyMovieReleases: true,
-    notifyHour: '10:00',
-    gamificationEnabled: true,
-    gamificationTheme: 'default',
-    posterStyle: 'default',
-    celebrationEffects: true,
-    episodeRatingsChartDisplay: 'collapsed',
-    updatedAt: '',
-};
-
 /** Cache en memoria de episodios ordenados (sesión). */
 const orderedEpisodesCache = new Map();
 const orderedEpisodesInflight = new Map();
@@ -169,55 +178,6 @@ let moviesPendingSearchDebounceTimer = null;
 const failedProviderFetchKeys = new Set();
 const attemptedMovieFilterMetaIds = new Set();
 const attemptedMovieReleaseSyncKeys = new Set();
-
-function normalizePreferences(raw = null) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const startTab = VALID_START_TABS.has(src.startTab) ? src.startTab : DEFAULT_PREFERENCES.startTab;
-    const inactivityNum = Number(src.inactivityDays);
-    const inactivityDays = VALID_INACTIVITY_DAYS.has(inactivityNum) ? inactivityNum : DEFAULT_PREFERENCES.inactivityDays;
-    const prevRule = VALID_PREV_EP_RULES.has(src.previousEpisodesRule) ? src.previousEpisodesRule : DEFAULT_PREFERENCES.previousEpisodesRule;
-    const countryRaw = String(src.providerCountry || DEFAULT_PREFERENCES.providerCountry).trim().toUpperCase();
-    const providerCountry = VALID_PROVIDER_COUNTRIES.has(countryRaw) ? countryRaw : DEFAULT_PREFERENCES.providerCountry;
-    const subs = Array.isArray(src.mySubscriptions)
-        ? [...new Set(src.mySubscriptions.map(s => normalizeProviderName(String(s || '').replace(/\s*\(Con anuncios\)$/i, '').trim())).filter(Boolean))]
-        : [];
-    const gamificationTheme = VALID_GAMIF_THEMES.has(src.gamificationTheme)
-        ? src.gamificationTheme
-        : DEFAULT_PREFERENCES.gamificationTheme;
-    const posterStyle = VALID_POSTER_STYLES.has(src.posterStyle)
-        ? src.posterStyle
-        : DEFAULT_PREFERENCES.posterStyle;
-    const notifyHour = VALID_NOTIFY_HOURS.has(src.notifyHour)
-        ? src.notifyHour
-        : DEFAULT_PREFERENCES.notifyHour;
-    const validChartDisplay = new Set(['collapsed', 'expanded', 'hidden']);
-    const episodeRatingsChartDisplay = validChartDisplay.has(src.episodeRatingsChartDisplay)
-        ? src.episodeRatingsChartDisplay
-        : DEFAULT_PREFERENCES.episodeRatingsChartDisplay;
-    return {
-        startTab,
-        spoilerFree: Boolean(src.spoilerFree),
-        includeSpecials: Boolean(src.includeSpecials),
-        inactivityDays,
-        previousEpisodesRule: prevRule,
-        showMoviePosterTitles: Boolean(src.showMoviePosterTitles),
-        showMoviePosterRatings: Boolean(src.showMoviePosterRatings),
-        providerCountry,
-        mySubscriptions: subs,
-        showTrailers: src.showTrailers === undefined ? DEFAULT_PREFERENCES.showTrailers : Boolean(src.showTrailers),
-        showUpcomingMiniCalendar: src.showUpcomingMiniCalendar === undefined ? DEFAULT_PREFERENCES.showUpcomingMiniCalendar : Boolean(src.showUpcomingMiniCalendar),
-        notificationsEnabled: Boolean(src.notificationsEnabled),
-        notifyEpisodeReleases: src.notifyEpisodeReleases === undefined ? DEFAULT_PREFERENCES.notifyEpisodeReleases : Boolean(src.notifyEpisodeReleases),
-        notifyMovieReleases: src.notifyMovieReleases === undefined ? DEFAULT_PREFERENCES.notifyMovieReleases : Boolean(src.notifyMovieReleases),
-        notifyHour,
-        gamificationEnabled: src.gamificationEnabled === undefined ? DEFAULT_PREFERENCES.gamificationEnabled : Boolean(src.gamificationEnabled),
-        gamificationTheme,
-        posterStyle,
-        celebrationEffects: src.celebrationEffects === undefined ? DEFAULT_PREFERENCES.celebrationEffects : Boolean(src.celebrationEffects),
-        episodeRatingsChartDisplay,
-        updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
-    };
-}
 
 AppState.preferences = normalizePreferences();
 
@@ -363,14 +323,6 @@ async function initApp() {
         await initDriveService();
         console.log('[App] Drive service inicializado');
         setDriveGateStatus('');
-
-        if (!isAuthenticated() && storedUser?.id) {
-            try {
-                await ensureValidAccessToken({ interactive: false });
-            } catch (_) {
-                // Sin sesión previa válida: se queda en el gate
-            }
-        }
 
         if (isAuthenticated()) {
             setDriveGateStatus('Cargando tu biblioteca…');
@@ -617,10 +569,6 @@ async function connectDriveFromGate() {
     }
 }
 
-function nowIso() {
-    return new Date().toISOString();
-}
-
 function touchUpdatedAt(item) {
     if (!item || typeof item !== 'object') return item;
     item.updatedAt = nowIso();
@@ -673,37 +621,6 @@ function migrateLegacyDataIfNeeded(userId) {
     }
 }
 
-function normalizeDeletedIds(raw) {
-    const toEntries = (arr) => {
-        if (!Array.isArray(arr)) return [];
-        return arr.map((entry) => {
-            if (entry && typeof entry === 'object' && entry.id != null) {
-                const id = Number(entry.id);
-                if (!Number.isFinite(id) || id <= 0) return null;
-                return { id, deletedAt: entry.deletedAt || nowIso() };
-            }
-            const id = Number(entry);
-            if (!Number.isFinite(id) || id <= 0) return null;
-            return { id, deletedAt: nowIso() };
-        }).filter(Boolean);
-    };
-    return {
-        movie: toEntries(raw?.movie),
-        tv: toEntries(raw?.tv),
-    };
-}
-
-function normalizeDeletedListIds(raw) {
-    if (!Array.isArray(raw)) return [];
-    return raw.map((entry) => {
-        if (entry && typeof entry === 'object' && entry.id != null) {
-            return { id: String(entry.id), deletedAt: entry.deletedAt || nowIso() };
-        }
-        if (entry == null || entry === '') return null;
-        return { id: String(entry), deletedAt: nowIso() };
-    }).filter(Boolean);
-}
-
 function recordItemTombstone(tipo, id_tmdb) {
     const bucket = tipo === 'movie' ? 'movie' : 'tv';
     const id = Number(id_tmdb);
@@ -738,24 +655,6 @@ function recordListTombstone(listId) {
 function clearListTombstone(listId) {
     const id = String(listId || '');
     AppState.deletedListIds = AppState.deletedListIds.filter(e => e.id !== id);
-}
-
-function getSelectorItemKey(tipo, id_tmdb) {
-    const type = tipo === 'movie' ? 'movie' : 'tv';
-    return `${type}:${Number(id_tmdb)}`;
-}
-
-function normalizeDeletedSelectorKeys(raw) {
-    if (!Array.isArray(raw)) return [];
-    return raw.map((entry) => {
-        if (entry && typeof entry === 'object' && entry.key) {
-            return { key: String(entry.key), deletedAt: entry.deletedAt || nowIso() };
-        }
-        if (typeof entry === 'string' && entry) {
-            return { key: entry, deletedAt: nowIso() };
-        }
-        return null;
-    }).filter(Boolean);
 }
 
 function recordSelectorTombstone(tipo, id_tmdb) {
@@ -908,116 +807,6 @@ async function loadLocalDataAsync(userId = AppState.driveUserId) {
     }
 }
 
-function normalizeStoredMovie(movie) {
-    const normalized = { ...movie };
-    normalized.tipo = 'movie';
-    normalized.estado = normalizeStatus(normalized.estado);
-    normalized.capitulos_vistos = Array.isArray(normalized.capitulos_vistos) ? normalized.capitulos_vistos : [];
-    normalized.favorito = Boolean(normalized.favorito);
-    const score = Number(normalized.puntuacion);
-    normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
-    normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
-    if (normalized.release_date_country) {
-        normalized.release_date_country = String(normalized.release_date_country).trim().toUpperCase();
-    }
-    if (Array.isArray(movie?.paises)) {
-        normalized.paises = [...new Set(
-            movie.paises.map(c => String(c || '').trim().toUpperCase()).filter(c => /^[A-Z]{2}$/.test(c)),
-        )];
-    }
-    if (movie && 'coleccion' in movie) {
-        normalized.coleccion = (movie.coleccion && typeof movie.coleccion === 'object' && Number(movie.coleccion.id) > 0)
-            ? {
-                id: Number(movie.coleccion.id),
-                name: String(movie.coleccion.name || 'Saga').trim(),
-                poster: movie.coleccion.poster || null,
-                backdrop: movie.coleccion.backdrop || null,
-            }
-            : null;
-    }
-    normalized.fecha_visto = typeof normalized.fecha_visto === 'string' && normalized.fecha_visto
-        ? normalized.fecha_visto
-        : null;
-    normalized.updatedAt = normalized.updatedAt || normalized.lastModified || nowIso();
-    return normalized;
-}
-
-function normalizeStoredShow(show) {
-    const normalized = { ...show };
-    normalized.tipo = 'tv';
-    normalized.estado = normalizeStatus(normalized.estado);
-    normalized.capitulos_vistos = Array.isArray(normalized.capitulos_vistos) ? normalized.capitulos_vistos : [];
-    normalized.capitulos_saltados = Array.isArray(normalized.capitulos_saltados) ? normalized.capitulos_saltados : [];
-    normalized.capitulos_vistos_fecha = normalized.capitulos_vistos_fecha && typeof normalized.capitulos_vistos_fecha === 'object'
-        ? normalized.capitulos_vistos_fecha
-        : {};
-    normalized.temporadas = Array.isArray(normalized.temporadas) ? normalized.temporadas.map(season => ({
-        ...season,
-        especial: Boolean(season.especial || season.numero === 0),
-    })) : [];
-    normalized.status = normalized.status || 'Unknown';
-    normalized.episodios_emitidos = Number(normalized.episodios_emitidos) || 0;
-    normalized.episodios_vistos_count = Number(normalized.episodios_vistos_count) || normalized.capitulos_vistos.length;
-    normalized.episode_run_time = Number(normalized.episode_run_time) || 45;
-    normalized.favorito = Boolean(normalized.favorito);
-    const score = Number(normalized.puntuacion);
-    normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
-    normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
-    normalized.continueBoostAt = typeof normalized.continueBoostAt === 'string' ? normalized.continueBoostAt : '';
-    if ('next_episode_to_air' in show) {
-        normalized.next_episode_to_air = show.next_episode_to_air && typeof show.next_episode_to_air === 'object'
-            ? show.next_episode_to_air
-            : null;
-    }
-    if (Array.isArray(show?.paises)) {
-        normalized.paises = [...new Set(
-            show.paises.map(c => String(c || '').trim().toUpperCase()).filter(c => /^[A-Z]{2}$/.test(c)),
-        )];
-    }
-    if (normalized.metaCheckedAt) {
-        normalized.metaCheckedAt = String(normalized.metaCheckedAt);
-    }
-    normalized.updatedAt = normalized.updatedAt || normalized.lastModified || nowIso();
-    return normalized;
-}
-
-function normalizeStoredList(list) {
-    const tipo = list?.tipo === 'movie' ? 'movie' : 'tv';
-    const itemIds = Array.isArray(list?.itemIds)
-        ? [...new Set(list.itemIds.map(Number).filter(n => Number.isFinite(n) && n > 0))]
-        : [];
-    return {
-        id: String(list?.id || `lst_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
-        name: String(list?.name || 'Lista').trim() || 'Lista',
-        tipo,
-        itemIds,
-        coverId: Number(list?.coverId) || itemIds[0] || null,
-        updatedAt: list?.updatedAt || list?.lastModified || nowIso(),
-    };
-}
-
-function normalizeStoredSelectorItem(raw) {
-    if (!raw || typeof raw !== 'object') return null;
-    const id_tmdb = Number(raw.id_tmdb ?? raw.id);
-    if (!Number.isFinite(id_tmdb) || id_tmdb <= 0) return null;
-    const tipo = raw.tipo === 'movie' || raw.media_type === 'movie' ? 'movie' : 'tv';
-    const score = Number(raw.vote_average);
-    const runtimeNum = Number(raw.runtime);
-    return {
-        id_tmdb,
-        tipo,
-        titulo: String(raw.titulo || raw.title || raw.name || 'Sin título').trim() || 'Sin título',
-        portada: raw.portada || raw.poster || null,
-        backdrop: raw.backdrop || null,
-        fecha_estreno: raw.fecha_estreno || raw.release_date || raw.first_air_date || null,
-        vote_average: Number.isFinite(score) && score > 0 ? score : 0,
-        runtime: Number.isFinite(runtimeNum) && runtimeNum > 0 ? runtimeNum : null,
-        generos: Array.isArray(raw.generos) ? raw.generos.filter(Boolean) : [],
-        addedAt: raw.addedAt || raw.updatedAt || nowIso(),
-        updatedAt: raw.updatedAt || raw.addedAt || nowIso(),
-    };
-}
-
 function evictNonEssentialLocalStorage(currentKey) {
     try { localStorage.removeItem('seenit_tmdb_seasons_v1'); } catch (_) { /* ignore */ }
     try { localStorage.removeItem('seenit_data_backup'); } catch (_) { /* ignore */ }
@@ -1143,202 +932,6 @@ function backupLibraryBeforeMerge(localSnapshot) {
     try {
         localStorage.removeItem('seenit_data_backup');
     } catch (_) { /* ignore */ }
-}
-
-function libraryItemCount(lib) {
-    return (lib?.movies?.length || 0) + (lib?.shows?.length || 0) + (lib?.lists?.length || 0) + (lib?.selectorItems?.length || 0);
-}
-
-function parseModifiedMs(value) {
-    if (!value) return 0;
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? ms : 0;
-}
-
-function itemUpdatedMs(item) {
-    return parseModifiedMs(item?.updatedAt || item?.lastModified);
-}
-
-function pickNewerByUpdatedAt(a, b) {
-    const aMs = itemUpdatedMs(a);
-    const bMs = itemUpdatedMs(b);
-    if (bMs > aMs) return b;
-    if (aMs > bMs) return a;
-    const aWatched = Array.isArray(a?.capitulos_vistos) ? a.capitulos_vistos.length : 0;
-    const bWatched = Array.isArray(b?.capitulos_vistos) ? b.capitulos_vistos.length : 0;
-    if (bWatched > aWatched) return b;
-    return a;
-}
-
-/**
- * LWW por updatedAt: gana el ítem más reciente (sin unión ciega de episodios/favoritos).
- */
-function mergeMovieOrShow(localItem, remoteItem, kind) {
-    const a = kind === 'movie' ? normalizeStoredMovie(localItem) : normalizeStoredShow(localItem);
-    const b = kind === 'movie' ? normalizeStoredMovie(remoteItem) : normalizeStoredShow(remoteItem);
-    const winner = pickNewerByUpdatedAt(a, b);
-    const loser = winner === a ? b : a;
-    const merged = { ...winner };
-    if (kind === 'movie') {
-        if (!(merged.coleccion && Number(merged.coleccion.id) > 0) && loser.coleccion && Number(loser.coleccion.id) > 0) {
-            merged.coleccion = loser.coleccion;
-        }
-    }
-    if ((!Array.isArray(merged.paises) || !merged.paises.length) && Array.isArray(loser.paises) && loser.paises.length) {
-        merged.paises = loser.paises;
-    }
-    return kind === 'movie' ? normalizeStoredMovie(merged) : normalizeStoredShow(merged);
-}
-
-function mergeTombstoneLists(aList, bList) {
-    const map = new Map();
-    for (const entry of [...(aList || []), ...(bList || [])]) {
-        if (!entry || entry.id == null) continue;
-        const key = String(entry.id);
-        const prev = map.get(key);
-        if (!prev || parseModifiedMs(entry.deletedAt) >= parseModifiedMs(prev.deletedAt)) {
-            map.set(key, { ...entry });
-        }
-    }
-    return [...map.values()];
-}
-
-function mergeDeletedIds(localDel, remoteDel) {
-    const local = normalizeDeletedIds(localDel);
-    const remote = normalizeDeletedIds(remoteDel);
-    return {
-        movie: mergeTombstoneLists(local.movie, remote.movie).map(e => ({ id: Number(e.id), deletedAt: e.deletedAt })),
-        tv: mergeTombstoneLists(local.tv, remote.tv).map(e => ({ id: Number(e.id), deletedAt: e.deletedAt })),
-    };
-}
-
-function isItemTombstoned(id, tombstones, itemUpdatedAt) {
-    const idNum = Number(id);
-    const entry = (tombstones || []).find(e => Number(e.id) === idNum);
-    if (!entry) return false;
-    return parseModifiedMs(entry.deletedAt) >= itemUpdatedMs({ updatedAt: itemUpdatedAt });
-}
-
-function isListTombstoned(id, tombstones, listUpdatedAt) {
-    const idStr = String(id);
-    const entry = (tombstones || []).find(e => String(e.id) === idStr);
-    if (!entry) return false;
-    return parseModifiedMs(entry.deletedAt) >= itemUpdatedMs({ updatedAt: listUpdatedAt });
-}
-
-function isSelectorTombstoned(key, tombstones, itemUpdatedAt) {
-    const entry = (tombstones || []).find(e => String(e.key) === String(key));
-    if (!entry) return false;
-    return parseModifiedMs(entry.deletedAt) >= itemUpdatedMs({ updatedAt: itemUpdatedAt });
-}
-
-function mergeLibraries(localLib, remoteLib) {
-    const deletedIds = mergeDeletedIds(localLib?.deletedIds, remoteLib?.deletedIds);
-    const deletedListIds = mergeTombstoneLists(
-        normalizeDeletedListIds(localLib?.deletedListIds),
-        normalizeDeletedListIds(remoteLib?.deletedListIds),
-    );
-    const deletedSelectorKeys = (() => {
-        const map = new Map();
-        for (const entry of [
-            ...normalizeDeletedSelectorKeys(localLib?.deletedSelectorKeys),
-            ...normalizeDeletedSelectorKeys(remoteLib?.deletedSelectorKeys),
-        ]) {
-            if (!entry?.key) continue;
-            const prev = map.get(entry.key);
-            if (!prev || parseModifiedMs(entry.deletedAt) >= parseModifiedMs(prev.deletedAt)) {
-                map.set(entry.key, { ...entry });
-            }
-        }
-        return [...map.values()];
-    })();
-
-    const movieMap = new Map();
-    for (const m of remoteLib.movies || []) movieMap.set(Number(m.id_tmdb), normalizeStoredMovie(m));
-    for (const m of localLib.movies || []) {
-        const id = Number(m.id_tmdb);
-        movieMap.set(id, movieMap.has(id) ? mergeMovieOrShow(m, movieMap.get(id), 'movie') : normalizeStoredMovie(m));
-    }
-    const movies = [...movieMap.values()].filter(m => !isItemTombstoned(m.id_tmdb, deletedIds.movie, m.updatedAt));
-
-    const showMap = new Map();
-    for (const s of remoteLib.shows || []) showMap.set(Number(s.id_tmdb), normalizeStoredShow(s));
-    for (const s of localLib.shows || []) {
-        const id = Number(s.id_tmdb);
-        showMap.set(id, showMap.has(id) ? mergeMovieOrShow(s, showMap.get(id), 'tv') : normalizeStoredShow(s));
-    }
-    const shows = [...showMap.values()].filter(s => !isItemTombstoned(s.id_tmdb, deletedIds.tv, s.updatedAt));
-
-    const byId = new Map();
-    const byNameKey = new Map();
-    const listKey = (l) => `${l.tipo}::${String(l.name || '').toLowerCase()}`;
-
-    const considerList = (raw) => {
-        const normalized = normalizeStoredList(raw);
-        if (isListTombstoned(normalized.id, deletedListIds, normalized.updatedAt)) return;
-
-        if (byId.has(normalized.id)) {
-            const prev = byId.get(normalized.id);
-            const winner = itemUpdatedMs(normalized) >= itemUpdatedMs(prev) ? normalized : prev;
-            byId.set(normalized.id, winner);
-            return;
-        }
-
-        const key = listKey(normalized);
-        if (byNameKey.has(key)) {
-            const prevId = byNameKey.get(key);
-            const prev = byId.get(prevId);
-            if (prev) {
-                const winner = itemUpdatedMs(normalized) >= itemUpdatedMs(prev) ? normalized : prev;
-                byId.delete(prevId);
-                byId.set(winner.id, winner);
-                byNameKey.set(key, winner.id);
-                return;
-            }
-        }
-
-        byId.set(normalized.id, normalized);
-        byNameKey.set(key, normalized.id);
-    };
-
-    for (const l of [...(remoteLib.lists || []), ...(localLib.lists || [])]) {
-        considerList(l);
-    }
-
-    const selectorMap = new Map();
-    for (const raw of [...(remoteLib.selectorItems || []), ...(localLib.selectorItems || [])]) {
-        const norm = normalizeStoredSelectorItem(raw);
-        if (!norm) continue;
-        const key = getSelectorItemKey(norm.tipo, norm.id_tmdb);
-        if (isSelectorTombstoned(key, deletedSelectorKeys, norm.updatedAt)) continue;
-        const prev = selectorMap.get(key);
-        if (!prev || itemUpdatedMs(norm) >= itemUpdatedMs(prev)) {
-            selectorMap.set(key, norm);
-        }
-    }
-
-    return {
-        movies,
-        shows,
-        lists: [...byId.values()],
-        selectorItems: [...selectorMap.values()],
-        deletedIds,
-        deletedListIds,
-        deletedSelectorKeys,
-        preferences: mergePreferencesLww(localLib?.preferences, remoteLib?.preferences),
-        gamification: mergeGamificationState(localLib?.gamification, remoteLib?.gamification),
-    };
-}
-
-function mergePreferencesLww(localPrefsRaw, remotePrefsRaw) {
-    const localPrefs = normalizePreferences(localPrefsRaw);
-    const remotePrefs = normalizePreferences(remotePrefsRaw);
-    const localMs = parseModifiedMs(localPrefs.updatedAt);
-    const remoteMs = parseModifiedMs(remotePrefs.updatedAt);
-    if (remoteMs > localMs) return remotePrefs;
-    if (localMs > remoteMs) return localPrefs;
-    if (remotePrefs.updatedAt && !localPrefs.updatedAt) return remotePrefs;
-    return localPrefs;
 }
 
 function applyLibrary(lib) {
@@ -1609,19 +1202,6 @@ function compareEpisodeOrder(a, b) {
 function ensureSkippedList(show) {
     if (!Array.isArray(show.capitulos_saltados)) show.capitulos_saltados = [];
     return show.capitulos_saltados;
-}
-
-function isEpisodeSkipped(show, episodeId) {
-    return Boolean(show?.capitulos_saltados?.includes(episodeId));
-}
-
-function isEpisodeWatched(show, episodeId) {
-    return Boolean(show?.capitulos_vistos?.includes(episodeId));
-}
-
-/** Visto o saltado: ya no pendiente. */
-function isEpisodeConsumed(show, episodeId) {
-    return isEpisodeWatched(show, episodeId) || isEpisodeSkipped(show, episodeId);
 }
 
 function clearEpisodeSkipped(show, episodeId) {
@@ -2294,43 +1874,6 @@ function sortMoviesPendingList(items, mode = AppState.moviesPendingSort || 'name
         });
     }
     return list.sort(byName);
-}
-
-const FEATURED_PROVIDERS = [
-    'Netflix',
-    'Prime Video',
-    'Disney+',
-    'Max',
-    'Movistar Plus+',
-    'Apple TV',
-    'SkyShowtime',
-    'RTVE',
-    'Atresplayer',
-    'Filmin',
-    'Rakuten',
-];
-const PROVIDER_OTHER = 'Otros';
-
-function normalizeProviderName(raw) {
-    const name = String(raw || '').trim();
-    if (!name) return '';
-    const lower = name.toLowerCase();
-
-    if (/netflix/.test(lower)) return 'Netflix';
-    if (!/amazon\s*channel/.test(lower) && /amazon\s*prime|prime\s*video|^amazon(\s+video)?$/.test(lower)) {
-        return 'Prime Video';
-    }
-    if (/disney/.test(lower)) return 'Disney+';
-    if (!/channel/.test(lower) && /\bhbo\b|hbo max|\bmax\b/.test(lower)) return 'Max';
-    if (/movistar/.test(lower)) return 'Movistar Plus+';
-    if (!/channel/.test(lower) && /apple\s*tv/.test(lower)) return 'Apple TV';
-    if (!/channel/.test(lower) && /skyshowtime|sky showtime/.test(lower)) return 'SkyShowtime';
-    if (/rtve/.test(lower)) return 'RTVE';
-    if (!/channel/.test(lower) && /atresplayer|atresmedia|atres media/.test(lower)) return 'Atresplayer';
-    if (!/channel/.test(lower) && /filmin/.test(lower)) return 'Filmin';
-    if (!/channel/.test(lower) && /rakuten/.test(lower)) return 'Rakuten';
-
-    return name;
 }
 
 function getNormalizedDisplayProviders(rawProviders = []) {
@@ -6375,46 +5918,6 @@ function toggleProfileExpanded(kind) {
     renderProfileView();
 }
 
-function getOfficialStatus(show) {
-    return String(show?.status || show?.tmdb_status || show?.official_status || 'Unknown')
-        .trim()
-        .toLowerCase();
-}
-
-function getShowProgressInfo(show) {
-    const watchedCount = Number(show.episodios_vistos_count || 0);
-    const airedCount = Number(show.episodios_emitidos || 0);
-    const consumedCount = Number(show.episodios_consumidos_count);
-    const progressBase = Number.isFinite(consumedCount) && consumedCount >= 0 && show.episodios_consumidos_count != null
-        ? consumedCount
-        : watchedCount;
-    const progress = airedCount > 0 ? Math.min(100, Math.round((progressBase / airedCount) * 100)) : 0;
-    const normalizedStatus = normalizeStatus(show.estado);
-    const officialStatus = getOfficialStatus(show);
-    const isOfficialEnded = officialStatus === 'ended' || officialStatus === 'canceled';
-
-    let colorClass = 'tvst-progress-gray';
-    if (normalizedStatus === 'dropped') {
-        colorClass = 'tvst-progress-red';
-    } else if (normalizedStatus === 'standby') {
-        colorClass = 'tvst-progress-amber';
-    } else if (normalizedStatus === 'completed' && isOfficialEnded) {
-        colorClass = 'tvst-progress-purple';
-    } else if (normalizedStatus === 'watching' || normalizedStatus === 'completed') {
-        colorClass = 'tvst-progress-green';
-    } else if (normalizedStatus === 'pending') {
-        colorClass = 'tvst-progress-gray';
-    }
-
-    return {
-        progress,
-        colorClass,
-        label: `${progress}%`,
-        airedCount,
-        watchedCount,
-    };
-}
-
 /**
  * Actualiza solo contadores de progreso (sin cambiar estado).
  */
@@ -6444,25 +5947,6 @@ async function refreshShowAiredCounts(show) {
     show.episodios_vistos_count = nextWatched;
     show.episodios_consumidos_count = nextConsumed;
     return changed;
-}
-
-/** Series con % coherente pero estado desfasado (p. ej. 100% y badge Pendiente). */
-function needsProfileStatusReconcile(show) {
-    if (!show || show.tipo === 'movie') return false;
-    const st = normalizeStatus(show.estado);
-    if (st === 'dropped' || st === 'standby') return false;
-
-    const watchedLen = Array.isArray(show.capitulos_vistos) ? show.capitulos_vistos.length : 0;
-    const skippedLen = Array.isArray(show.capitulos_saltados) ? show.capitulos_saltados.length : 0;
-    if (st === 'pending' && (watchedLen > 0 || skippedLen > 0)) return true;
-
-    const aired = Number(show.episodios_emitidos || 0);
-    const consumed = show.episodios_consumidos_count != null
-        ? Number(show.episodios_consumidos_count)
-        : Number(show.episodios_vistos_count || 0);
-    if (aired > 0 && consumed >= aired && st !== 'completed') return true;
-
-    return false;
 }
 
 let profileProgressRefreshToken = 0;
@@ -8180,18 +7664,6 @@ function isItemAlreadyAdded(type, id_tmdb) {
     return AppState.shows.some(show => show.id_tmdb === id_tmdb);
 }
 
-function normalizeStatus(status) {
-    const normalized = (status || 'pending').toLowerCase();
-    if (normalized === 'siguiendo') return 'watching';
-    if (normalized === 'terminada') return 'completed';
-    if (normalized === 'pendiente') return 'pending';
-    if (normalized === 'abandonado') return 'dropped';
-    if (normalized === 'completado') return 'completed';
-    if (normalized === 'vista') return 'completed';
-    if (normalized === 'standby' || normalized === 'ver en otro momento') return 'standby';
-    return normalized;
-}
-
 function getSeasonLabel(season) {
     if (season?.especial || season?.numero === 0) {
         return 'Especiales';
@@ -8201,20 +7673,6 @@ function getSeasonLabel(season) {
 
 function formatEpisodeLabel(seasonNumber, episodeNumber) {
     return `T${String(seasonNumber || 0).padStart(2, '0')} | E${String(episodeNumber || 0).padStart(2, '0')}`;
-}
-
-function isEpisodeAired(episode) {
-    // Sin fecha de emisión no cuenta como emitido (evita TBA en Lista pendiente)
-    if (!episode?.air_date) {
-        return false;
-    }
-
-    const releaseDate = new Date(`${episode.air_date}T00:00:00`);
-    if (Number.isNaN(releaseDate.getTime())) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return releaseDate <= today;
 }
 
 async function mapPool(items, concurrency, mapper) {
@@ -12057,117 +11515,11 @@ function getLocalDateKey(date = new Date()) {
     return `${y}-${m}-${d}`;
 }
 
-function normalizeGamificationState(raw = null) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const unlockedAchievements = {};
-    if (src.unlockedAchievements && typeof src.unlockedAchievements === 'object') {
-        for (const [id, ts] of Object.entries(src.unlockedAchievements)) {
-            if (id && typeof ts === 'string' && ts) {
-                unlockedAchievements[id] = ts;
-            }
-        }
-    }
-    const c = src.counters && typeof src.counters === 'object' ? src.counters : {};
-    const selectorWins = Array.isArray(c.selectorWins)
-        ? [...new Set(c.selectorWins.map(k => String(k || '').trim()).filter(Boolean))].slice(0, 250)
-        : [];
-    const selectorCompletedKeys = Array.isArray(c.selectorCompletedKeys)
-        ? [...new Set(c.selectorCompletedKeys.map(k => String(k || '').trim()).filter(Boolean))].slice(0, 250)
-        : [];
-    const ratingExtremes = c.ratingExtremes && typeof c.ratingExtremes === 'object'
-        ? {
-            date: typeof c.ratingExtremes.date === 'string' ? c.ratingExtremes.date : '',
-            hasLow: Boolean(c.ratingExtremes.hasLow),
-            hasHigh: Boolean(c.ratingExtremes.hasHigh),
-        }
-        : { date: '', hasLow: false, hasHigh: false };
-    const completedSagas = Array.isArray(c.completedSagas)
-        ? [...new Set(c.completedSagas.map(Number).filter(id => Number.isFinite(id) && id > 0))].slice(0, 250)
-        : [];
-    return {
-        unlockedAchievements,
-        counters: {
-            selectorSpins: Math.max(0, Number(c.selectorSpins) || 0),
-            selectorWins,
-            selectorCompletedKeys,
-            nightOwlCount: Math.max(0, Number(c.nightOwlCount) || 0),
-            midnightSnackCount: Math.max(0, Number(c.midnightSnackCount) || 0),
-            earlyBirdCount: Math.max(0, Number(c.earlyBirdCount) || 0),
-            maxSameDayBinge: Math.max(0, Number(c.maxSameDayBinge) || 0),
-            ratingExtremes,
-            twoExtremesAchieved: Boolean(c.twoExtremesAchieved),
-            completedSagas,
-            ticketsSeeded: Boolean(c.ticketsSeeded || c.passportSeeded),
-        },
-        lastKnownLevel: Math.max(1, Number(src.lastKnownLevel) || 1),
-        updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
-    };
-}
-
-function cloneGamificationState(state) {
-    const norm = normalizeGamificationState(state);
-    return {
-        unlockedAchievements: { ...norm.unlockedAchievements },
-        counters: {
-            ...norm.counters,
-            selectorWins: [...norm.counters.selectorWins],
-            selectorCompletedKeys: [...norm.counters.selectorCompletedKeys],
-            ratingExtremes: { ...norm.counters.ratingExtremes },
-            completedSagas: [...norm.counters.completedSagas],
-        },
-        lastKnownLevel: norm.lastKnownLevel,
-        updatedAt: norm.updatedAt,
-    };
-}
-
 function getGamificationState() {
     if (!AppState.gamification) {
         AppState.gamification = normalizeGamificationState();
     }
     return AppState.gamification;
-}
-
-function mergeGamificationState(localRaw, remoteRaw) {
-    const a = normalizeGamificationState(localRaw);
-    const b = normalizeGamificationState(remoteRaw);
-    const unlockedAchievements = { ...b.unlockedAchievements };
-    for (const [id, ts] of Object.entries(a.unlockedAchievements)) {
-        if (!unlockedAchievements[id] || parseModifiedMs(ts) < parseModifiedMs(unlockedAchievements[id])) {
-            unlockedAchievements[id] = ts;
-        }
-    }
-    const selectorWins = [...new Set([...b.counters.selectorWins, ...a.counters.selectorWins])].slice(0, 250);
-    const selectorCompletedKeys = [...new Set([...b.counters.selectorCompletedKeys, ...a.counters.selectorCompletedKeys])].slice(0, 250);
-    const completedSagas = [...new Set([...b.counters.completedSagas, ...a.counters.completedSagas])].slice(0, 250);
-    let ratingExtremes = a.counters.ratingExtremes;
-    if (b.counters.ratingExtremes.date && a.counters.ratingExtremes.date === b.counters.ratingExtremes.date) {
-        ratingExtremes = {
-            date: a.counters.ratingExtremes.date,
-            hasLow: a.counters.ratingExtremes.hasLow || b.counters.ratingExtremes.hasLow,
-            hasHigh: a.counters.ratingExtremes.hasHigh || b.counters.ratingExtremes.hasHigh,
-        };
-    } else if (b.counters.ratingExtremes.date > a.counters.ratingExtremes.date) {
-        ratingExtremes = { ...b.counters.ratingExtremes };
-    }
-    const updatedAt = parseModifiedMs(b.updatedAt) > parseModifiedMs(a.updatedAt) ? b.updatedAt : a.updatedAt;
-    return normalizeGamificationState({
-        unlockedAchievements,
-        counters: {
-            selectorSpins: Math.max(a.counters.selectorSpins, b.counters.selectorSpins),
-            selectorWins,
-            selectorCompletedKeys,
-            nightOwlCount: Math.max(a.counters.nightOwlCount, b.counters.nightOwlCount),
-            midnightSnackCount: Math.max(a.counters.midnightSnackCount, b.counters.midnightSnackCount),
-            earlyBirdCount: Math.max(a.counters.earlyBirdCount, b.counters.earlyBirdCount),
-            maxSameDayBinge: Math.max(a.counters.maxSameDayBinge, b.counters.maxSameDayBinge),
-            ratingExtremes,
-            twoExtremesAchieved: a.counters.twoExtremesAchieved || b.counters.twoExtremesAchieved,
-            completedSagas,
-            ticketsSeeded: a.counters.ticketsSeeded || b.counters.ticketsSeeded,
-        },
-        lastKnownLevel: Math.max(a.lastKnownLevel, b.lastKnownLevel),
-        updatedAt,
-    });
 }
 
 function recordGamificationTimeHabits(date = new Date()) {
@@ -15529,6 +14881,38 @@ window.closeCollectibleModal = closeCollectibleModal;
 window.openCollectibleLibraryDetail = openCollectibleLibraryDetail;
 window.addSagaPartFromTicket = addSagaPartFromTicket;
 window.onGamificationToastClick = onGamificationToastClick;
+window.AppState = AppState;
+window.normalizeStatus = normalizeStatus;
+window.normalizeStoredMovie = normalizeStoredMovie;
+window.normalizeStoredShow = normalizeStoredShow;
+window.normalizeStoredList = normalizeStoredList;
+window.normalizeStoredSelectorItem = normalizeStoredSelectorItem;
+window.normalizeDeletedIds = normalizeDeletedIds;
+window.normalizeDeletedListIds = normalizeDeletedListIds;
+window.normalizeDeletedSelectorKeys = normalizeDeletedSelectorKeys;
+window.normalizePreferences = normalizePreferences;
+window.normalizeGamificationState = normalizeGamificationState;
+window.getPreferences = getPreferences;
+window.getGamificationState = getGamificationState;
+window.touchUpdatedAt = touchUpdatedAt;
+window.isEpisodeAired = isEpisodeAired;
+window.escapeHtml = escapeHtml;
+window.invalidateTimelineCaches = invalidateTimelineCaches;
+window.showToast = showToast;
+window.mergeLibraries = mergeLibraries;
+window.applyGamificationAppearance = applyGamificationAppearance;
+window.clearItemTombstone = clearItemTombstone;
+window.flushSaveLocalData = flushSaveLocalData;
+window.saveLocalDataImmediate = saveLocalDataImmediate;
+window.syncToDriveNow = syncToDriveNow;
+window.evaluateGamification = evaluateGamification;
+window.renderCurrentView = renderCurrentView;
+window.getOrderedEpisodes = getOrderedEpisodes;
+window.shouldIncludeSpecials = shouldIncludeSpecials;
+window.nowIso = nowIso;
+window.recordEpisodesWatched = recordEpisodesWatched;
+window.refreshShowStatus = refreshShowStatus;
+window.showConfirmDialog = showConfirmDialog;
 
 function resetEpisodeChartState() {
     AppState.episodeChartState = {
@@ -15570,16 +14954,7 @@ function syncEpisodeChartStateForItem(item, options = {}) {
 }
 
 function getChartSeasonsForShow(item) {
-    const includeSpecials = shouldIncludeSpecials();
-    return [...(item?.temporadas || [])]
-        .filter(s => includeSpecials || (!s.especial && Number(s.numero) !== 0))
-        .sort((a, b) => {
-            const na = Number(a.numero);
-            const nb = Number(b.numero);
-            if (na === 0 && nb !== 0) return 1;
-            if (nb === 0 && na !== 0) return -1;
-            return na - nb;
-        });
+    return getChartSeasonsForShowCore(item, shouldIncludeSpecials());
 }
 
 function checkSeasonsRatingsReady(showId, seasons) {
@@ -15680,141 +15055,14 @@ function retryEpisodeRatingsChart(showId) {
 }
 
 function buildEpisodeChartDataset(item, selectedSeason = 'all') {
-    const showId = Number(item.id_tmdb);
-    const liveShow = AppState.shows.find(s => Number(s.id_tmdb) === showId) || item;
-    const seasons = getChartSeasonsForShow(item);
-    const spoilerFree = isSpoilerFreeEnabled();
-
-    const seasonTabs = [
-        { key: 'all', label: 'Todas' },
-        ...seasons.map(s => ({
-            key: String(s.numero),
-            label: Number(s.numero) === 0 ? 'Esp.' : `T${Number(s.numero)}`,
-            seasonNumber: Number(s.numero),
-        })),
-    ];
-
-    const filteredSeasons = selectedSeason === 'all'
-        ? seasons
-        : seasons.filter(s => Number(s.numero) === Number(selectedSeason));
-
-    const points = [];
-    for (const season of filteredSeasons) {
-        const sNum = Number(season.numero);
-        const cached = typeof seasonDetailsCache !== 'undefined'
-            ? seasonDetailsCache.get(`${showId}:${sNum}`)
-            : null;
-        const eps = [...(cached?.episodes || [])].sort((a, b) => Number(a.episode_number) - Number(b.episode_number));
-        for (const ep of eps) {
-            const epNum = Number(ep.episode_number);
-            if (!Number.isFinite(epNum) || epNum <= 0) continue;
-            const id = `S${String(sNum).padStart(2, '0')}E${String(epNum).padStart(2, '0')}`;
-            const rawVote = Number(ep.vote_average);
-            const rating = Number.isFinite(rawVote) && rawVote > 0 ? Math.round(rawVote * 10) / 10 : null;
-            const votes = Number(ep.vote_count) || 0;
-            const consumed = isEpisodeConsumed(liveShow, id);
-            const masked = spoilerFree && !consumed;
-            points.push({
-                id,
-                code: id,
-                seasonNumber: sNum,
-                episodeNumber: epNum,
-                name: ep.name || `Episodio ${epNum}`,
-                rating,
-                votes,
-                consumed,
-                masked,
-                aired: isEpisodeAired({ air_date: ep.air_date }),
-                isBest: false,
-                isWorst: false,
-            });
-        }
-    }
-
-    const visibleRated = points.filter(p => !p.masked && p.rating !== null);
-    const avgRating = visibleRated.length
-        ? visibleRated.reduce((acc, p) => acc + p.rating, 0) / visibleRated.length
-        : 0;
-
-    let bestEp = null;
-    let worstEp = null;
-    if (visibleRated.length) {
-        bestEp = visibleRated.reduce((best, p) => (p.rating > best.rating ? p : best), visibleRated[0]);
-        const minEp = visibleRated.reduce((worst, p) => (p.rating < worst.rating ? p : worst), visibleRated[0]);
-        if (visibleRated.length > 1 && minEp.rating < bestEp.rating) {
-            worstEp = minEp;
-        }
-    }
-
-    if (bestEp) bestEp.isBest = true;
-    if (worstEp) worstEp.isWorst = true;
-
-    const totalRatedCount = points.filter(p => p.rating !== null).length;
-    const maskedCount = points.filter(p => p.masked).length;
-
-    return {
-        seasons,
-        seasonTabs,
-        points,
-        visibleRated,
-        avgRating,
-        bestEp,
-        worstEp,
-        totalRatedCount,
-        maskedCount,
-        spoilerFree,
-    };
-}
-
-function buildMonotoneCurvePath(coords, minY, maxY) {
-    if (!coords.length) return '';
-    if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
-    const clampY = (y) => Math.max(minY, Math.min(maxY, y));
-    const n = coords.length;
-    const dxs = [];
-    const dys = [];
-    const slopes = [];
-    for (let i = 0; i < n - 1; i += 1) {
-        const dx = coords[i + 1].x - coords[i].x;
-        const dy = coords[i + 1].y - coords[i].y;
-        dxs.push(dx);
-        dys.push(dy);
-        slopes.push(dx !== 0 ? dy / dx : 0);
-    }
-
-    const tangents = new Array(n).fill(0);
-    tangents[0] = slopes[0];
-    tangents[n - 1] = slopes[n - 2];
-    for (let i = 1; i < n - 1; i += 1) {
-        if (slopes[i - 1] * slopes[i] <= 0) {
-            tangents[i] = 0;
-        } else {
-            const dxPrev = dxs[i - 1];
-            const dxNext = dxs[i];
-            const common = dxPrev + dxNext;
-            tangents[i] = (3 * common) / ((common + dxNext) / slopes[i - 1] + (common + dxPrev) / slopes[i]);
-        }
-    }
-
-    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
-    for (let i = 0; i < n - 1; i += 1) {
-        const p0 = coords[i];
-        const p1 = coords[i + 1];
-        const dx = dxs[i] / 3;
-        const cp1x = p0.x + dx;
-        const cp1y = clampY(p0.y + tangents[i] * dx);
-        const cp2x = p1.x - dx;
-        const cp2y = clampY(p1.y - tangents[i + 1] * dx);
-        d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-    }
-    return d;
-}
-
-function formatChartVotes(votes) {
-    const n = Number(votes) || 0;
-    if (n <= 0) return '';
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}k votos`;
-    return `${n} votos`;
+    return buildEpisodeChartDatasetCore(item, selectedSeason, {
+        shows: AppState.shows,
+        includeSpecials: shouldIncludeSpecials(),
+        spoilerFree: isSpoilerFreeEnabled(),
+        getSeasonDetails: (showId, seasonNum) => (typeof seasonDetailsCache !== 'undefined'
+            ? seasonDetailsCache.get(`${showId}:${seasonNum}`)
+            : null),
+    });
 }
 
 function renderEpisodeChartInspectorMarkup(dataset, inspectedId, showId) {

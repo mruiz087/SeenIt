@@ -12,24 +12,20 @@ Checklist práctico para evolucionar SeenIt sin romper sincronización, proxy TM
 
 ## Añadir una feature (plantilla)
 
-1. **Datos:** ¿nuevo campo en movie/show/list/preferences? → añade normalización en `normalizeStored*` / `normalizePreferences` ([02](02-modelo-de-datos.md)).
+1. **Datos y lógica pura:** ¿nuevo campo o regla en movie/show/list/preferences/merge/progreso/gráfica/parsers? → actualiza `src/core/` (`normalizers.js`, `merge.js`, `progress.js`, `episode-chart.js`, `migration-parsers.js`) y añade o ajusta sus tests en `tests/unit/`.
 2. **Mutación:** `touchUpdatedAt` → `saveLocalData` → `syncToDrive` (si conectado) y `syncNotificationScheduleWithSW` si afecta fechas de estreno.
 3. **UI:** markup en `index.html` o render en `app.js` / `migration-service.js` + CSS `tvst-*`.
 4. **Export `window.*`** si añades `onclick` en HTML ([14](14-api-global-window.md)).
 5. **Invalidaciones:** timelines → `invalidateTimelineCaches`; temporadas → `clearSeasonDetailsCache` / `orderedEpisodesCache`.
 6. **Chrome:** tras cambios de barras sticky → `scheduleSyncMobileChromeHeights`.
-7. **SW bump** si cambias HTML/CSS/JS ([12](12-pwa-service-worker.md)).
-8. **Docs y checks:** actualiza el doc correspondiente y ejecuta `npm run lint` y `npm run build`.
+7. **Build Vite y SW:** ejecuta `npm run build` para generar `dist/` minificado con *hashes* automáticos y estampar `dist/sw.js` ([12](12-pwa-service-worker.md)).
+8. **Docs y checks:** actualiza el doc correspondiente y ejecuta `npm run lint`, `npm test`, `npm run build` y `npm run test:e2e`.
 
 ---
 
-## Bump de Service Worker
+## Build con Vite y Service Worker
 
-```text
-sw.js: seenit-static-v0.118  y  seenit-dynamic-v0.118  →  incrementar versión (p. ej. v0.119)
-```
-
-Incluye ficheros nuevos en `STATIC_FILES` si deben estar cacheados en el shell.
+En producción, `npm run build` (`vite.config.mjs`) empaqueta `/src/main.js`, `app.js`, `migration-service.js`, `src/core/*` y `styles.css` dentro de `dist/assets/*` con *hashes* de contenido e inyecta automáticamente un *hash* de build en `dist/sw.js`. En desarrollo sin `dist/`, `sw.js` usa la versión base `v0.119`.
 
 ---
 
@@ -37,15 +33,21 @@ Incluye ficheros nuevos en `STATIC_FILES` si deben estar cacheados en el shell.
 
 - **Arrancar servidor Node/Express (puerto 3000):**
   ```bash
-  npm run dev   # o npm start (ejecuta node server.js en http://localhost:3000)
+  npm run dev   # modo desarrollo (sirve raíz ES modules en http://localhost:3000)
+  npm start     # producción (NODE_ENV=production, sirve dist/ tras npm run build)
   ```
-- **Validar sintaxis de todos los JS:**
+- **Validar sintaxis de todos los JS y módulos:**
   ```bash
-  npm run lint  # node --check server.js i18n.js app.js migration-service.js drive-service.js tmdb-service.js sw.js
+  npm run lint  # node --check sobre server.js, src/**/*.js, tests/**/*.mjs, etc.
   ```
-- **Verificar build:**
+- **Tests unitarios (Vitest):**
+  ```bash
+  npm test      # mergeLibraries, parsers de migration-service y progreso/gráfica
+  ```
+- **Build de producción (Vite) y test E2E (Playwright):**
   ```bash
   npm run build
+  npm run test:e2e
   ```
 
 Variables de entorno en `.env` (no commitear): `TMDB_API_KEY`, `GOOGLE_CLIENT_ID`, `PORT` (opcional, defecto `3000`).
@@ -56,8 +58,8 @@ Variables de entorno en `.env` (no commitear): `TMDB_API_KEY`, `GOOGLE_CLIENT_ID
 
 1. **Drive:** revisa en DevTools → Console logs `[Drive]` / `[App]` y en Application → Local Storage `seenit_drive_token`, `seenit_guest_mode`, `seenit_data__*`.
 2. **IndexedDB:** revisa `seenit_local_db`, `seenit_tmdb_cache_db` y `seenit_notifications_db` (donde `sw.js` lee `schedule`).
-3. **Merge raro:** compara `updatedAt` y `deleted*Ids` entre local y `tv_showtime_data.json` en Drive.
-4. **Notificaciones:** usa el botón **Enviar notificación de prueba** en Ajustes y comprueba en DevTools → Application → Service Workers si el SW activo es `v0.118`+.
+3. **Merge raro:** compara `updatedAt` y `deleted*Ids` entre local y `tv_showtime_data.json` en Drive (y valida casos límite en `tests/unit/mergeLibraries.test.js`).
+4. **Notificaciones:** usa el botón **Enviar notificación de prueba** en Ajustes y comprueba en DevTools → Application → Service Workers si el SW activo está actualizado (`v0.119`+ o `seenit-static-<hash>`).
 
 ---
 
@@ -66,9 +68,9 @@ Variables de entorno en `.env` (no commitear): `TMDB_API_KEY`, `GOOGLE_CLIENT_ID
 - [ ] No hay `.env` ni `config.js` con secretos en git.
 - [ ] `TMDB_API_KEY` y `GOOGLE_CLIENT_ID` configurados en las variables del entorno.
 - [ ] Orígenes OAuth de Google Cloud incluyen el dominio desplegado (y `http://localhost:3000` en local).
-- [ ] `vercel.json` enruta `/config.js`, `/api/tmdb/*` y `/api/tmdb-image` hacia `server.js` (y lista `i18n.js` en `includeFiles` si se despliega allí).
-- [ ] `sw.js` bumpeado si cambió el shell (`seenit-static-v*`, `seenit-dynamic-v*`).
-- [ ] `npm run lint` y `npm run build` sin errores.
+- [ ] `vercel.json` enruta `/config.js`, `/api/tmdb/*` y `/api/tmdb-image` hacia `server.js` e incluye `src/**` y `dist/**`.
+- [ ] Ejecutado `npm run build` antes de desplegar para generar `dist/` y estampar `dist/sw.js`.
+- [ ] `npm run lint`, `npm test` y `npm run test:e2e` sin errores.
 
 ---
 

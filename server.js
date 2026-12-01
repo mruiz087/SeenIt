@@ -148,8 +148,12 @@ app.use((req, res, next) => {
         reqPath === '/package.json' ||
         reqPath === '/package-lock.json' ||
         reqPath === '/config.example.js' ||
+        reqPath === '/vite.config.mjs' ||
+        reqPath === '/vitest.config.mjs' ||
+        reqPath === '/playwright.config.mjs' ||
         reqPath.startsWith('/.env') ||
-        reqPath.startsWith('/node_modules')
+        reqPath.startsWith('/node_modules') ||
+        reqPath.startsWith('/tests')
     ) {
         return res.status(404).end();
     }
@@ -478,7 +482,24 @@ app.get(['/terminos', '/terminos.html'], (req, res) => {
     }));
 });
 
-app.use(express.static(ROOT_DIR, {
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const USE_DIST = (process.env.NODE_ENV === 'production' || process.env.SERVE_DIST === '1')
+    && fs.existsSync(path.join(DIST_DIR, 'index.html'));
+const STATIC_DIR = USE_DIST ? DIST_DIR : ROOT_DIR;
+
+app.use('/assets', express.static(path.join(STATIC_DIR, 'assets'), {
+    dotfiles: 'ignore',
+    maxAge: USE_DIST ? '365d' : 0,
+    setHeaders: (res) => {
+        if (USE_DIST) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            res.removeHeader('Pragma');
+            res.removeHeader('Expires');
+        }
+    },
+}));
+
+app.use(express.static(STATIC_DIR, {
     dotfiles: 'ignore',
     index: 'index.html',
 }));

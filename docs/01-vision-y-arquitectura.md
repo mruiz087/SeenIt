@@ -40,11 +40,13 @@ flowchart LR
 | Capa | Archivos | Responsabilidad |
 |------|----------|-----------------|
 | Shell & i18n | `index.html`, `styles.css`, `i18n.js`, `manifest.json`, `icons/` | Estructura DOM, chrome sticky, sistema de idiomas (`es`/`eu`/`ca`/`gl`/`en`), temas, PWA |
-| App | `app.js` | Estado (`AppState`), vistas, timelines, gráfica SVG de episodios, selector, gamificación, Wrapped, notificaciones, sync |
+| Núcleo ES (`src/`) | `src/main.js`, `src/core/normalizers.js`, `merge.js`, `progress.js`, `episode-chart.js`, `migration-parsers.js` | Módulos ES puros (normalización, merge LWW/tombstones, progreso, dataset de gráfica, parsers) y arranque modular |
+| App | `app.js` | Estado (`AppState`), vistas, timelines, renderizado de gráfica SVG, selector, gamificación, Wrapped, notificaciones, sync |
 | TMDB | `tmdb-service.js` | HTTP TMDB (vía proxy o directo), normalización, caché IDB de temporadas |
 | Drive | `drive-service.js` | GIS OAuth, token, CRUD del JSON en Drive (`drive.file`) |
-| Migración | `migration-service.js` | Importador y exportador universal (SeenIt, SeriesGuide, Trakt, Letterboxd, IMDb, TV Time, CSV) |
-| Servidor | `server.js`, `package.json`, `vercel.json` | Estáticos, `/config.js` dinámico, `/api/tmdb/*` (caché LRU), `/api/tmdb-image` |
+| Migración | `migration-service.js` | Importador y exportador universal apoyado en `src/core/migration-parsers.js` |
+| Build & Tests | `vite.config.mjs`, `vitest.config.mjs`, `playwright.config.mjs`, `tests/` | Empaquetado minificado con *hash* en `dist/`, 28 tests unitarios (Vitest) y smoke E2E (Playwright) |
+| Servidor | `server.js`, `package.json`, `vercel.json` | Estáticos (`dist/` en producción, raíz en dev), `/config.js` dinámico, `/api/tmdb/*` (caché LRU), `/api/tmdb-image` |
 | Config | `.env` / variables de entorno (o `config.js` local) | Claves; plantillas en `.env.example` y `config.example.js` |
 
 ---
@@ -58,11 +60,10 @@ En `index.html`:
    - `config.js` (generado por `server.js` en `/config.js` o fichero estático local) — define `CONFIG_*`
    - `tmdb-service.js` — expone `window.TMDBService` y helpers
    - `drive-service.js` — expone `window.DriveService`
-   - `app.js` — usa los anteriores y arranca `initApp`
-   - `migration-service.js` — se engancha sobre `AppState` y expone `window.SeenItMigration` y funciones globales de los modales de importación/exportación
+   - `<script type="module" src="/src/main.js">` — carga `app.js` + `migration-service.js` (y sus imports en `src/core/*`) y arranca `initApp()`; en `npm run build` Vite lo compila con *hash* en `dist/assets/`
    - Registro del Service Worker (`sw.js`) y banner de actualización (`#sw-update-banner`)
 
-Si cargas `app.js` antes de los servicios, fallarán las comprobaciones de config y las llamadas globales.
+Si cargas los módulos antes de los servicios globales, fallarán las comprobaciones de config y las llamadas globales.
 
 ---
 

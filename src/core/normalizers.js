@@ -1,0 +1,372 @@
+export const VALID_START_TABS = new Set(['series', 'movies', 'explore', 'profile']);
+export const VALID_INACTIVITY_DAYS = new Set([7, 14, 30, 60]);
+export const VALID_PREV_EP_RULES = new Set(['ask', 'always', 'never']);
+export const VALID_NOTIFY_HOURS = new Set(['08:00', '10:00', '12:00', '15:00', '18:00', '20:00']);
+export const VALID_GAMIF_THEMES = new Set(['default', 'oled', 'cinema', 'neon', 'emerald', 'terracotta', 'crimson', 'royal', 'solaris', 'platinum', 'imperial']);
+export const VALID_POSTER_STYLES = new Set([
+    'default',
+    'glass',
+    'cinema_glow',
+    'matte_film',
+    'collector',
+    'holo_foil',
+    'legend',
+    'archive_gold',
+]);
+export const PROVIDER_COUNTRIES = [
+    { code: 'ES', label: 'España (ES)' },
+    { code: 'MX', label: 'México (MX)' },
+    { code: 'AR', label: 'Argentina (AR)' },
+    { code: 'CO', label: 'Colombia (CO)' },
+    { code: 'CL', label: 'Chile (CL)' },
+    { code: 'US', label: 'EE. UU. (US)' },
+];
+export const VALID_PROVIDER_COUNTRIES = new Set(PROVIDER_COUNTRIES.map(c => c.code));
+
+export const FEATURED_PROVIDERS = [
+    'Netflix',
+    'Prime Video',
+    'Disney+',
+    'Max',
+    'Movistar Plus+',
+    'Apple TV',
+    'SkyShowtime',
+    'RTVE',
+    'Atresplayer',
+    'Filmin',
+    'Rakuten',
+];
+export const PROVIDER_OTHER = 'Otros';
+
+export const DEFAULT_PREFERENCES = {
+    startTab: 'series',
+    spoilerFree: false,
+    includeSpecials: false,
+    inactivityDays: 14,
+    previousEpisodesRule: 'ask',
+    showMoviePosterTitles: false,
+    showMoviePosterRatings: false,
+    providerCountry: 'ES',
+    mySubscriptions: [],
+    showTrailers: true,
+    showUpcomingMiniCalendar: true,
+    notificationsEnabled: false,
+    notifyEpisodeReleases: true,
+    notifyMovieReleases: true,
+    notifyHour: '10:00',
+    gamificationEnabled: true,
+    gamificationTheme: 'default',
+    posterStyle: 'default',
+    celebrationEffects: true,
+    episodeRatingsChartDisplay: 'collapsed',
+    updatedAt: '',
+};
+
+export function nowIso() {
+    return new Date().toISOString();
+}
+
+export function normalizeStatus(status) {
+    const normalized = (status || 'pending').toLowerCase();
+    if (normalized === 'siguiendo') return 'watching';
+    if (normalized === 'terminada') return 'completed';
+    if (normalized === 'pendiente') return 'pending';
+    if (normalized === 'abandonado') return 'dropped';
+    if (normalized === 'completado') return 'completed';
+    if (normalized === 'vista') return 'completed';
+    if (normalized === 'standby' || normalized === 'ver en otro momento') return 'standby';
+    return normalized;
+}
+
+export function normalizeProviderName(raw) {
+    const name = String(raw || '').trim();
+    if (!name) return '';
+    const lower = name.toLowerCase();
+
+    if (/netflix/.test(lower)) return 'Netflix';
+    if (!/amazon\s*channel/.test(lower) && /amazon\s*prime|prime\s*video|^amazon(\s+video)?$/.test(lower)) {
+        return 'Prime Video';
+    }
+    if (/disney/.test(lower)) return 'Disney+';
+    if (!/channel/.test(lower) && /\bhbo\b|hbo max|\bmax\b/.test(lower)) return 'Max';
+    if (/movistar/.test(lower)) return 'Movistar Plus+';
+    if (!/channel/.test(lower) && /apple\s*tv/.test(lower)) return 'Apple TV';
+    if (!/channel/.test(lower) && /skyshowtime|sky showtime/.test(lower)) return 'SkyShowtime';
+    if (/rtve/.test(lower)) return 'RTVE';
+    if (!/channel/.test(lower) && /atresplayer|atresmedia|atres media/.test(lower)) return 'Atresplayer';
+    if (!/channel/.test(lower) && /filmin/.test(lower)) return 'Filmin';
+    if (!/channel/.test(lower) && /rakuten/.test(lower)) return 'Rakuten';
+
+    return name;
+}
+
+export function normalizePreferences(raw = null) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const startTab = VALID_START_TABS.has(src.startTab) ? src.startTab : DEFAULT_PREFERENCES.startTab;
+    const inactivityNum = Number(src.inactivityDays);
+    const inactivityDays = VALID_INACTIVITY_DAYS.has(inactivityNum) ? inactivityNum : DEFAULT_PREFERENCES.inactivityDays;
+    const prevRule = VALID_PREV_EP_RULES.has(src.previousEpisodesRule) ? src.previousEpisodesRule : DEFAULT_PREFERENCES.previousEpisodesRule;
+    const countryRaw = String(src.providerCountry || DEFAULT_PREFERENCES.providerCountry).trim().toUpperCase();
+    const providerCountry = VALID_PROVIDER_COUNTRIES.has(countryRaw) ? countryRaw : DEFAULT_PREFERENCES.providerCountry;
+    const subs = Array.isArray(src.mySubscriptions)
+        ? [...new Set(src.mySubscriptions.map(s => normalizeProviderName(String(s || '').replace(/\s*\(Con anuncios\)$/i, '').trim())).filter(Boolean))]
+        : [];
+    const gamificationTheme = VALID_GAMIF_THEMES.has(src.gamificationTheme)
+        ? src.gamificationTheme
+        : DEFAULT_PREFERENCES.gamificationTheme;
+    const posterStyle = VALID_POSTER_STYLES.has(src.posterStyle)
+        ? src.posterStyle
+        : DEFAULT_PREFERENCES.posterStyle;
+    const notifyHour = VALID_NOTIFY_HOURS.has(src.notifyHour)
+        ? src.notifyHour
+        : DEFAULT_PREFERENCES.notifyHour;
+    const validChartDisplay = new Set(['collapsed', 'expanded', 'hidden']);
+    const episodeRatingsChartDisplay = validChartDisplay.has(src.episodeRatingsChartDisplay)
+        ? src.episodeRatingsChartDisplay
+        : DEFAULT_PREFERENCES.episodeRatingsChartDisplay;
+    return {
+        startTab,
+        spoilerFree: Boolean(src.spoilerFree),
+        includeSpecials: Boolean(src.includeSpecials),
+        inactivityDays,
+        previousEpisodesRule: prevRule,
+        showMoviePosterTitles: Boolean(src.showMoviePosterTitles),
+        showMoviePosterRatings: Boolean(src.showMoviePosterRatings),
+        providerCountry,
+        mySubscriptions: subs,
+        showTrailers: src.showTrailers === undefined ? DEFAULT_PREFERENCES.showTrailers : Boolean(src.showTrailers),
+        showUpcomingMiniCalendar: src.showUpcomingMiniCalendar === undefined ? DEFAULT_PREFERENCES.showUpcomingMiniCalendar : Boolean(src.showUpcomingMiniCalendar),
+        notificationsEnabled: Boolean(src.notificationsEnabled),
+        notifyEpisodeReleases: src.notifyEpisodeReleases === undefined ? DEFAULT_PREFERENCES.notifyEpisodeReleases : Boolean(src.notifyEpisodeReleases),
+        notifyMovieReleases: src.notifyMovieReleases === undefined ? DEFAULT_PREFERENCES.notifyMovieReleases : Boolean(src.notifyMovieReleases),
+        notifyHour,
+        gamificationEnabled: src.gamificationEnabled === undefined ? DEFAULT_PREFERENCES.gamificationEnabled : Boolean(src.gamificationEnabled),
+        gamificationTheme,
+        posterStyle,
+        celebrationEffects: src.celebrationEffects === undefined ? DEFAULT_PREFERENCES.celebrationEffects : Boolean(src.celebrationEffects),
+        episodeRatingsChartDisplay,
+        updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
+    };
+}
+
+export function normalizeDeletedIds(raw) {
+    const toEntries = (arr) => {
+        if (!Array.isArray(arr)) return [];
+        return arr.map((entry) => {
+            if (entry && typeof entry === 'object' && entry.id != null) {
+                const id = Number(entry.id);
+                if (!Number.isFinite(id) || id <= 0) return null;
+                return { id, deletedAt: entry.deletedAt || nowIso() };
+            }
+            const id = Number(entry);
+            if (!Number.isFinite(id) || id <= 0) return null;
+            return { id, deletedAt: nowIso() };
+        }).filter(Boolean);
+    };
+    return {
+        movie: toEntries(raw?.movie),
+        tv: toEntries(raw?.tv),
+    };
+}
+
+export function normalizeDeletedListIds(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.map((entry) => {
+        if (entry && typeof entry === 'object' && entry.id != null) {
+            return { id: String(entry.id), deletedAt: entry.deletedAt || nowIso() };
+        }
+        if (entry == null || entry === '') return null;
+        return { id: String(entry), deletedAt: nowIso() };
+    }).filter(Boolean);
+}
+
+export function getSelectorItemKey(tipo, id_tmdb) {
+    const type = tipo === 'movie' ? 'movie' : 'tv';
+    return `${type}:${Number(id_tmdb)}`;
+}
+
+export function normalizeDeletedSelectorKeys(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.map((entry) => {
+        if (entry && typeof entry === 'object' && entry.key) {
+            return { key: String(entry.key), deletedAt: entry.deletedAt || nowIso() };
+        }
+        if (typeof entry === 'string' && entry) {
+            return { key: entry, deletedAt: nowIso() };
+        }
+        return null;
+    }).filter(Boolean);
+}
+
+export function normalizeStoredMovie(movie) {
+    const normalized = { ...movie };
+    normalized.tipo = 'movie';
+    normalized.estado = normalizeStatus(normalized.estado);
+    normalized.capitulos_vistos = Array.isArray(normalized.capitulos_vistos) ? normalized.capitulos_vistos : [];
+    normalized.favorito = Boolean(normalized.favorito);
+    const score = Number(normalized.puntuacion);
+    normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
+    normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    if (normalized.release_date_country) {
+        normalized.release_date_country = String(normalized.release_date_country).trim().toUpperCase();
+    }
+    if (Array.isArray(movie?.paises)) {
+        normalized.paises = [...new Set(
+            movie.paises.map(c => String(c || '').trim().toUpperCase()).filter(c => /^[A-Z]{2}$/.test(c)),
+        )];
+    }
+    if (movie && 'coleccion' in movie) {
+        normalized.coleccion = (movie.coleccion && typeof movie.coleccion === 'object' && Number(movie.coleccion.id) > 0)
+            ? {
+                id: Number(movie.coleccion.id),
+                name: String(movie.coleccion.name || 'Saga').trim(),
+                poster: movie.coleccion.poster || null,
+                backdrop: movie.coleccion.backdrop || null,
+            }
+            : null;
+    }
+    normalized.fecha_visto = typeof normalized.fecha_visto === 'string' && normalized.fecha_visto
+        ? normalized.fecha_visto
+        : null;
+    normalized.updatedAt = normalized.updatedAt || normalized.lastModified || nowIso();
+    return normalized;
+}
+
+export function normalizeStoredShow(show) {
+    const normalized = { ...show };
+    normalized.tipo = 'tv';
+    normalized.estado = normalizeStatus(normalized.estado);
+    normalized.capitulos_vistos = Array.isArray(normalized.capitulos_vistos) ? normalized.capitulos_vistos : [];
+    normalized.capitulos_saltados = Array.isArray(normalized.capitulos_saltados) ? normalized.capitulos_saltados : [];
+    normalized.capitulos_vistos_fecha = normalized.capitulos_vistos_fecha && typeof normalized.capitulos_vistos_fecha === 'object'
+        ? normalized.capitulos_vistos_fecha
+        : {};
+    normalized.temporadas = Array.isArray(normalized.temporadas) ? normalized.temporadas.map(season => ({
+        ...season,
+        especial: Boolean(season.especial || season.numero === 0),
+    })) : [];
+    normalized.status = normalized.status || 'Unknown';
+    normalized.episodios_emitidos = Number(normalized.episodios_emitidos) || 0;
+    normalized.episodios_vistos_count = Number(normalized.episodios_vistos_count) || normalized.capitulos_vistos.length;
+    normalized.episode_run_time = Number(normalized.episode_run_time) || 45;
+    normalized.favorito = Boolean(normalized.favorito);
+    const score = Number(normalized.puntuacion);
+    normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
+    normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    normalized.continueBoostAt = typeof normalized.continueBoostAt === 'string' ? normalized.continueBoostAt : '';
+    if (show && 'next_episode_to_air' in show) {
+        normalized.next_episode_to_air = show.next_episode_to_air && typeof show.next_episode_to_air === 'object'
+            ? show.next_episode_to_air
+            : null;
+    }
+    if (Array.isArray(show?.paises)) {
+        normalized.paises = [...new Set(
+            show.paises.map(c => String(c || '').trim().toUpperCase()).filter(c => /^[A-Z]{2}$/.test(c)),
+        )];
+    }
+    if (normalized.metaCheckedAt) {
+        normalized.metaCheckedAt = String(normalized.metaCheckedAt);
+    }
+    normalized.updatedAt = normalized.updatedAt || normalized.lastModified || nowIso();
+    return normalized;
+}
+
+export function normalizeStoredList(list) {
+    const tipo = list?.tipo === 'movie' ? 'movie' : 'tv';
+    const itemIds = Array.isArray(list?.itemIds)
+        ? [...new Set(list.itemIds.map(Number).filter(n => Number.isFinite(n) && n > 0))]
+        : [];
+    return {
+        id: String(list?.id || `lst_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
+        name: String(list?.name || 'Lista').trim() || 'Lista',
+        tipo,
+        itemIds,
+        coverId: Number(list?.coverId) || itemIds[0] || null,
+        updatedAt: list?.updatedAt || list?.lastModified || nowIso(),
+    };
+}
+
+export function normalizeStoredSelectorItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id_tmdb = Number(raw.id_tmdb ?? raw.id);
+    if (!Number.isFinite(id_tmdb) || id_tmdb <= 0) return null;
+    const tipo = raw.tipo === 'movie' || raw.media_type === 'movie' ? 'movie' : 'tv';
+    const score = Number(raw.vote_average);
+    const runtimeNum = Number(raw.runtime);
+    return {
+        id_tmdb,
+        tipo,
+        titulo: String(raw.titulo || raw.title || raw.name || 'Sin título').trim() || 'Sin título',
+        portada: raw.portada || raw.poster || null,
+        backdrop: raw.backdrop || null,
+        fecha_estreno: raw.fecha_estreno || raw.release_date || raw.first_air_date || null,
+        vote_average: Number.isFinite(score) && score > 0 ? score : 0,
+        runtime: Number.isFinite(runtimeNum) && runtimeNum > 0 ? runtimeNum : null,
+        generos: Array.isArray(raw.generos) ? raw.generos.filter(Boolean) : [],
+        addedAt: raw.addedAt || raw.updatedAt || nowIso(),
+        updatedAt: raw.updatedAt || raw.addedAt || nowIso(),
+    };
+}
+
+export function normalizeGamificationState(raw = null) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const unlockedAchievements = {};
+    if (src.unlockedAchievements && typeof src.unlockedAchievements === 'object') {
+        for (const [id, ts] of Object.entries(src.unlockedAchievements)) {
+            if (id && typeof ts === 'string' && ts) {
+                unlockedAchievements[id] = ts;
+            }
+        }
+    }
+    const c = src.counters && typeof src.counters === 'object' ? src.counters : {};
+    const selectorWins = Array.isArray(c.selectorWins)
+        ? [...new Set(c.selectorWins.map(k => String(k || '').trim()).filter(Boolean))].slice(0, 250)
+        : [];
+    const selectorCompletedKeys = Array.isArray(c.selectorCompletedKeys)
+        ? [...new Set(c.selectorCompletedKeys.map(k => String(k || '').trim()).filter(Boolean))].slice(0, 250)
+        : [];
+    const ratingExtremes = c.ratingExtremes && typeof c.ratingExtremes === 'object'
+        ? {
+            date: typeof c.ratingExtremes.date === 'string' ? c.ratingExtremes.date : '',
+            hasLow: Boolean(c.ratingExtremes.hasLow),
+            hasHigh: Boolean(c.ratingExtremes.hasHigh),
+        }
+        : { date: '', hasLow: false, hasHigh: false };
+    const completedSagas = Array.isArray(c.completedSagas)
+        ? [...new Set(c.completedSagas.map(Number).filter(id => Number.isFinite(id) && id > 0))].slice(0, 250)
+        : [];
+    return {
+        unlockedAchievements,
+        counters: {
+            selectorSpins: Math.max(0, Number(c.selectorSpins) || 0),
+            selectorWins,
+            selectorCompletedKeys,
+            nightOwlCount: Math.max(0, Number(c.nightOwlCount) || 0),
+            midnightSnackCount: Math.max(0, Number(c.midnightSnackCount) || 0),
+            earlyBirdCount: Math.max(0, Number(c.earlyBirdCount) || 0),
+            maxSameDayBinge: Math.max(0, Number(c.maxSameDayBinge) || 0),
+            ratingExtremes,
+            twoExtremesAchieved: Boolean(c.twoExtremesAchieved),
+            completedSagas,
+            ticketsSeeded: Boolean(c.ticketsSeeded || c.passportSeeded),
+        },
+        lastKnownLevel: Math.max(1, Number(src.lastKnownLevel) || 1),
+        updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
+    };
+}
+
+export function cloneGamificationState(state) {
+    const norm = normalizeGamificationState(state);
+    return {
+        unlockedAchievements: { ...norm.unlockedAchievements },
+        counters: {
+            ...norm.counters,
+            selectorWins: [...norm.counters.selectorWins],
+            selectorCompletedKeys: [...norm.counters.selectorCompletedKeys],
+            ratingExtremes: { ...norm.counters.ratingExtremes },
+            completedSagas: [...norm.counters.completedSagas],
+        },
+        lastKnownLevel: norm.lastKnownLevel,
+        updatedAt: norm.updatedAt,
+    };
+}

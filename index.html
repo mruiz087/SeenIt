@@ -1044,21 +1044,15 @@
     <input type="file" id="import-file" accept=".json" class="hidden" onchange="handleImport(event)">
 
     <script src="config.js" onerror="console.warn('[Config] config.js no encontrado')"></script>
-    <script src="i18n.js"></script>
     <script src="tmdb-service.js"></script>
     <script src="drive-service.js"></script>
-    <script src="app.js"></script>
-    <script src="migration-service.js"></script>
+    <script type="module" src="/src/main.js"></script>
     <script>
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => initApp());
-        } else {
-            initApp();
-        }
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 let waitingWorker = null;
                 let refreshing = false;
+                const hadController = Boolean(navigator.serviceWorker.controller);
 
                 const banner = document.getElementById('sw-update-banner');
                 const reloadBtn = document.getElementById('btn-sw-reload');
@@ -1081,7 +1075,7 @@
                 });
 
                 navigator.serviceWorker.addEventListener('controllerchange', () => {
-                    if (refreshing) return;
+                    if (!hadController || refreshing) return;
                     refreshing = true;
                     location.reload();
                 });

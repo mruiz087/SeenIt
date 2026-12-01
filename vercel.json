@@ -16,6 +16,8 @@
           "manifest.json",
           "sw.js",
           "config.example.js",
+          "src/**",
+          "dist/**",
           "icons/**"
         ]
       }

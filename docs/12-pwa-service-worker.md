@@ -11,7 +11,7 @@ SeenIt es una PWA instalable (`manifest.json` + `icons/` + `sw.js`). El Service 
 1. **Caché del shell** para arranques instantáneos y uso offline parcial (la biblioteca sigue persistida en `localStorage` + `IndexedDB` + Drive opcional).
 2. **Notificaciones PWA locales y en segundo plano** de estrenos de episodios y películas sin necesidad de servidor push externo (VAPID).
 
-Versión actual de cachés: **`seenit-static-v0.118`** / **`seenit-dynamic-v0.118`**.
+Versión base en desarrollo: **`seenit-static-v0.119`** / **`seenit-dynamic-v0.119`**. En producción (`npm run build` con Vite), `vite.config.mjs` estampa automáticamente en `dist/sw.js` un sufijo de *hash* SHA-256 del build (`seenit-static-<hash>` / `seenit-dynamic-<hash>`) e inyecta los archivos generados en `dist/assets/*`.
 
 ---
 
@@ -19,7 +19,9 @@ Versión actual de cachés: **`seenit-static-v0.118`** / **`seenit-dynamic-v0.11
 
 | Recurso | Estrategia |
 |---------|------------|
-| `STATIC_FILES` (`./`, `index.html`, `manifest.json`, `styles.css`, `i18n.js`, `app.js`, `migration-service.js`, `drive-service.js`, `tmdb-service.js`, `icons/*`) | **Cache First** con coincidencia exacta (`isExactStaticFile`) + revalidación en background (`fetchAndCache`) |
+| `dist/assets/*` / `/assets/*` (JS/CSS/iconos con hash de Vite) | **Cache First inmutable** (`cacheFirstImmutable`): al tener *hash* de contenido, no necesitan revalidación |
+| Shell HTML (`./`, `./index.html`, navegaciones) | **Network First** (`networkFirstStrategy`): prioriza el HTML recién desplegado para evitar desajustes con los *hashes* de Vite, con *fallback* a caché si no hay red |
+| `STATIC_FILES` (`manifest.json`, `i18n.js`, `drive-service.js`, `tmdb-service.js`, `icons/*` y módulos `src/*` en dev) | **Cache First** con coincidencia exacta (`isExactStaticFile`) + revalidación en background (`fetchAndCache`) |
 | `config.js` y `/api/*` (`isNetworkOnlyPath`) | **Solo red** (`cache: 'no-store'`, sin guardar en caché; devuelve `503 { error: 'Offline' }` si no hay red) |
 | APIs externas (`api.themoviedb.org`, `image.tmdb.org`, `googleapis.com`, `accounts.google.com`) | **Red directa** sin caché SW |
 | Otros recursos same-origin | **Network First** en `DYNAMIC_CACHE` |
@@ -32,10 +34,10 @@ Al activarse una nueva versión: elimina cachés antiguas distintas de `STATIC_C
 
 En `index.html`:
 
-1. Registra `navigator.serviceWorker.register('./sw.js')`.
+1. Registra `navigator.serviceWorker.register('./sw.js')` y memoriza si ya existía un controlador (`hadController`).
 2. Si existe `reg.waiting` (o `updatefound` → `installed` con controller previo), muestra `#sw-update-banner`.
 3. Al pulsar **Recargar** → envía `postMessage({ type: 'SKIP_WAITING' })`.
-4. Al dispararse `controllerchange` (o tras timeout de seguridad de 800 ms) → recarga la página.
+4. Al dispararse `controllerchange` (solo cuando `hadController` era `true`, evitando recargar en la primera visita) → recarga la página (o tras timeout de seguridad de 800 ms).
 
 CSS: `.tvst-sw-banner` (`z-index: 90`, por encima del bottom nav).
 
@@ -68,12 +70,12 @@ Al no existir base de datos central de usuarios ni servidor push VAPID, las noti
 
 ---
 
-## Cómo publicar un cambio de front (bump)
+## Cómo publicar un cambio de front
 
-1. Edita HTML/CSS/JS.
-2. En `sw.js`, incrementa el sufijo de versión (p. ej. `v0.118` → `v0.119`) en **ambas** constantes `STATIC_CACHE` y `DYNAMIC_CACHE`.
-3. Si añades nuevos archivos al shell, agrégalos a `STATIC_FILES`.
-4. Despliega y verifica que aparezca el banner de actualización al recargar una sesión instalada.
+1. Edita HTML/CSS/JS o módulos en `src/`.
+2. Ejecuta `npm run build`: **Vite** genera *bundles* minificados con *hash* en `dist/assets/*` y `vite.config.mjs` actualiza automáticamente la versión de caché y la lista de assets en `dist/sw.js` (sin necesidad de bump manual en despliegues con `dist/`).
+3. En entorno de desarrollo directo sin `dist/`, si modificas un fichero no versionado de `STATIC_FILES`, puedes incrementar `v0.119` en `sw.js`.
+4. Despliega (`NODE_ENV=production node server.js`) y verifica que aparezca el banner de actualización al recargar una sesión instalada.
 
 ---
 
@@ -81,8 +83,9 @@ Al no existir base de datos central de usuarios ni servidor push VAPID, las noti
 
 | Cambio | Dónde |
 |--------|--------|
-| Versión de caché SW | `STATIC_CACHE` y `DYNAMIC_CACHE` en `sw.js` |
-| Archivos cacheados offline | `STATIC_FILES` en `sw.js` |
+| Versión automática del SW en build | `vite.config.mjs` (`stampServiceWorkerPlugin`) |
+| Versión manual de caché SW (dev) | `STATIC_CACHE` y `DYNAMIC_CACHE` en `sw.js` |
+| Archivos cacheados offline | `STATIC_FILES` en `sw.js` y `vite.config.mjs` |
 | Texto, icono o límite de notificaciones | `checkAndShowDueNotifications` en `sw.js` |
 | Construcción de agenda de estrenos | `syncNotificationScheduleWithSW` en `app.js` |
 | Banner de update | `index.html` + `.tvst-sw-banner` en `styles.css` |
