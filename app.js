@@ -54,6 +54,7 @@ import {
     getOfficialStatus,
     isEpisodeSkipped,
     isEpisodeWatched,
+    getEpisodeWatchCount,
     isEpisodeConsumed,
     isEpisodeAired,
     getShowProgressInfo,
@@ -91,6 +92,8 @@ const AppState = {
     profileMoviesSort: 'name',
     profileExpanded: { series: false, movies: false, favoritesSeries: false, favoritesMovies: false },
     listSortMode: 'added',
+    listSearch: '',
+    listStatusFilter: 'all',
     detailCriticaEditing: false,
     moviesPendingSearch: '',
     moviesPendingSort: 'name',
@@ -109,6 +112,9 @@ const AppState = {
     lastSearchResults: [],
     exploreTrendingTab: 'tv',
     trendingCache: { tv: [], movie: [] },
+    exploreFilters: { genre: '', subsOnly: false, year: '', minRating: '' },
+    exploreFiltersOpen: false,
+    exploreGenresCache: { tv: null, movie: null },
     selectedItem: null,
     selectedEpisode: null,
     selectedPerson: null,
@@ -117,6 +123,7 @@ const AppState = {
     isDriveConnected: false,
     isSyncing: false,
     syncDirty: false,
+    pendingDriveSync: false,
     driveReady: false,
     driveLoadOk: false,
     driveUserId: null,
@@ -167,6 +174,8 @@ const SAVE_LOCAL_DEBOUNCE_MS = 400;
 const CONTINUE_BOOST_DAYS = 14;
 const DRIVE_USER_STORAGE_KEY = 'seenit_drive_user';
 const LEGACY_DATA_KEY = 'seenit_data';
+const PENDING_SYNC_STORAGE_PREFIX = 'seenit_pending_drive_sync';
+const INITIAL_URL_HASH = typeof window !== 'undefined' ? String(window.location.hash || '') : '';
 
 let appInitialized = false;
 let syncToDriveTimeout = null;
@@ -175,6 +184,9 @@ let saveLocalDataTimeout = null;
 let saveLocalFlushBound = false;
 let profileSearchDebounceTimer = null;
 let moviesPendingSearchDebounceTimer = null;
+let isApplyingHashRoute = false;
+let activeToastActionCallback = null;
+let activeWatchedEpisodeResolve = null;
 const failedProviderFetchKeys = new Set();
 const attemptedMovieFilterMetaIds = new Set();
 const attemptedMovieReleaseSyncKeys = new Set();
@@ -302,10 +314,12 @@ async function initApp() {
     if (storedUser?.id) {
         AppState.driveUserId = storedUser.id;
     }
+    loadPendingDriveSync(AppState.driveUserId);
     loadLocalData();
     await loadLocalDataAsync(AppState.driveUserId);
     setupEventListeners();
     bindSyncFlushListeners();
+    updateSyncStatusBanner();
     setDriveGateVisible(true);
     setDriveGateStatus('Preparando…');
 
@@ -428,14 +442,17 @@ async function enterAppAfterDrive() {
 
     try {
         if (!driveOutcome.ok) throw driveOutcome.error || new Error('Drive load failed');
+        const wasPendingBeforeBoot = Boolean(AppState.pendingDriveSync);
         const result = reconcileWithDriveData(driveOutcome.data, snapshotForMerge);
         flushSaveLocalData();
         saveLocalDataImmediate();
         AppState.driveLoadOk = true;
         updateDriveStatus(true);
         AppState.driveReady = true;
-        if (result === 'local-upload' || result === 'merged') {
-            await syncToDriveNow();
+        if (result === 'local-upload' || result === 'merged' || wasPendingBeforeBoot) {
+            await syncToDriveNow({ skipGateOnAuthError: true });
+        } else {
+            setPendingDriveSync(false, userId);
         }
         if (result === 'local-upload') {
             showToast('Biblioteca local subida a Drive', 'success');
@@ -453,12 +470,12 @@ async function enterAppAfterDrive() {
         updateDriveStatus(false);
         setDriveGateStatus('');
         setDriveGateVisible(false);
-        showToast('No se pudo leer Drive; cambios no se subirán hasta reconectar', 'error');
+        updateSyncStatusBanner();
+        showToast('No se pudo leer Drive; cambios guardados localmente hasta reconectar', 'info');
     }
 
-    switchTab(getValidStartTab());
+    await openInitialRouteAfterBoot();
     applyGamificationAppearance();
-    await renderCurrentView();
     scheduleSyncMobileChromeHeights();
     initPwaNotificationLifecycle();
     handlePendingNotificationOpenFromUrl();
@@ -475,9 +492,9 @@ function continueWithoutDrive() {
     setDriveGateStatus('Iniciando en modo local…');
     setDriveGateVisible(false);
     loadLocalData();
-    switchTab(getValidStartTab());
+    updateSyncStatusBanner();
+    void openInitialRouteAfterBoot();
     applyGamificationAppearance();
-    void renderCurrentView();
     scheduleSyncMobileChromeHeights();
     initPwaNotificationLifecycle();
     handlePendingNotificationOpenFromUrl();
@@ -1148,9 +1165,16 @@ async function updateStatus(type, id_tmdb, status) {
         const movie = AppState.movies.find(m => m.id_tmdb === id_tmdb);
         if (movie) {
             movie.estado = normalizedStatus;
-            movie.fecha_visto = normalizedStatus === 'completed'
-                ? (movie.fecha_visto || nowIso())
-                : null;
+            if (normalizedStatus === 'completed') {
+                const ts = movie.fecha_visto || nowIso();
+                movie.fecha_visto = ts;
+                const hist = Array.isArray(movie.watchHistory) ? [...movie.watchHistory] : [];
+                if (!hist.includes(ts)) hist.push(ts);
+                movie.watchHistory = [...new Set(hist)].sort((a, b) => a.localeCompare(b));
+                movie.rewatchCount = Math.max(Number(movie.rewatchCount) || 0, Math.max(0, movie.watchHistory.length - 1));
+            } else {
+                movie.fecha_visto = null;
+            }
             touchUpdatedAt(movie);
         }
     } else if (type === 'tv') {
@@ -1212,7 +1236,7 @@ function clearEpisodeSkipped(show, episodeId) {
 
 function markEpisodeSkipped(show, episodeId) {
     if (!show || !episodeId) return;
-    if (!show.capitulos_vistos) show.capitulos_vistos = [];
+    if (!Array.isArray(show.capitulos_vistos)) show.capitulos_vistos = [];
     const wIdx = show.capitulos_vistos.indexOf(episodeId);
     if (wIdx > -1) {
         show.capitulos_vistos.splice(wIdx, 1);
@@ -1224,6 +1248,125 @@ function markEpisodeSkipped(show, episodeId) {
 
 function clearEpisodeFromSkippedWhenWatched(show, episodeId) {
     clearEpisodeSkipped(show, episodeId);
+}
+
+function getEpisodeCheckCellHtml(watchCount, defaultIcon = UI_ICONS.check) {
+    if (Number(watchCount) >= 2) {
+        return `<span class="tvst-check-count">x${Math.floor(Number(watchCount))}</span>`;
+    }
+    return defaultIcon;
+}
+
+function resolveWatchedEpisodeModal(choice = 'cancel') {
+    const modal = document.getElementById('episode-rewatch-modal');
+    if (modal) modal.classList.add('hidden');
+    const resolver = activeWatchedEpisodeResolve;
+    activeWatchedEpisodeResolve = null;
+    if (typeof resolver === 'function') {
+        resolver(choice || 'cancel');
+    }
+}
+
+function showWatchedEpisodeActionModal(show, episode) {
+    const modal = document.getElementById('episode-rewatch-modal');
+    const titleEl = document.getElementById('episode-rewatch-title');
+    const msgEl = document.getElementById('episode-rewatch-message');
+    const repeatBtn = document.getElementById('episode-rewatch-repeat-btn');
+    const unwatchBtn = document.getElementById('episode-rewatch-unwatch-btn');
+    const cancelBtn = document.getElementById('episode-rewatch-cancel-btn');
+
+    const epId = typeof episode === 'string' ? episode : (episode?.id || '');
+    const currentCount = Math.max(1, getEpisodeWatchCount(show, epId));
+    const nextCount = currentCount + 1;
+    const epCode = episode && typeof episode === 'object' && episode.seasonNumber != null
+        ? formatEpisodeLabel(episode.seasonNumber, episode.episodeNumber)
+        : epId;
+    const hideSpoiler = shouldMaskEpisodeSpoilers(show, epId);
+    const epName = !hideSpoiler && episode && typeof episode === 'object' && episode.name
+        ? episode.name
+        : '';
+
+    if (!modal || !titleEl || !msgEl || !repeatBtn || !unwatchBtn || !cancelBtn) {
+        return Promise.resolve('unwatch');
+    }
+
+    if (activeWatchedEpisodeResolve) {
+        resolveWatchedEpisodeModal('cancel');
+    }
+
+    titleEl.textContent = epName ? `${epCode} · ${epName}` : (epCode || 'Episodio ya visto');
+    msgEl.textContent = currentCount >= 2
+        ? `Este episodio está marcado como visto x${currentCount}. ¿Quieres sumar otro visionado o desmarcarlo?`
+        : 'Este episodio ya está marcado como visto. ¿Quieres desmarcarlo o marcarlo como visionado repetido?';
+    repeatBtn.textContent = `Visionado repetido (x${nextCount})`;
+
+    return new Promise((resolve) => {
+        activeWatchedEpisodeResolve = resolve;
+        modal.onkeydown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                resolveWatchedEpisodeModal('cancel');
+            }
+        };
+        modal.classList.remove('hidden');
+        requestAnimationFrame(() => repeatBtn.focus());
+    });
+}
+
+function captureShowUndoSnapshot(show) {
+    return {
+        showId: Number(show.id_tmdb),
+        estado: show.estado,
+        capitulos_vistos: [...(show.capitulos_vistos || [])],
+        capitulos_saltados: [...(show.capitulos_saltados || [])],
+        capitulos_vistos_fecha: { ...(show.capitulos_vistos_fecha || {}) },
+        capitulos_visionados: { ...(show.capitulos_visionados || {}) },
+        episodios_emitidos: show.episodios_emitidos,
+        episodios_vistos_count: show.episodios_vistos_count,
+        episodios_consumidos_count: show.episodios_consumidos_count,
+        continueBoostAt: show.continueBoostAt || '',
+        updatedAt: show.updatedAt || '',
+        pendingHistoryVisible: AppState.timelineHistoryVisible['pending-list'] || 0,
+    };
+}
+
+async function restoreShowFromUndoSnapshot(snapshot) {
+    if (!snapshot) return;
+    const show = AppState.shows.find(s => Number(s.id_tmdb) === Number(snapshot.showId));
+    if (!show) return;
+
+    show.estado = snapshot.estado;
+    show.capitulos_vistos = [...snapshot.capitulos_vistos];
+    show.capitulos_saltados = [...snapshot.capitulos_saltados];
+    show.capitulos_vistos_fecha = { ...snapshot.capitulos_vistos_fecha };
+    show.capitulos_visionados = { ...(snapshot.capitulos_visionados || {}) };
+    show.episodios_emitidos = snapshot.episodios_emitidos;
+    show.episodios_vistos_count = snapshot.episodios_vistos_count;
+    show.episodios_consumidos_count = snapshot.episodios_consumidos_count;
+    show.continueBoostAt = snapshot.continueBoostAt;
+    touchUpdatedAt(show);
+
+    if (AppState.currentTab === 'series' && AppState.currentSubTab === 'pending-list') {
+        AppState.timelineHistoryVisible['pending-list'] = snapshot.pendingHistoryVisible;
+    }
+
+    invalidateTimelineCaches();
+    saveLocalData();
+    evaluateGamification({ silent: true });
+    syncToDrive();
+
+    if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === Number(show.id_tmdb)) {
+        AppState.selectedItem = { ...show, tipo: 'tv' };
+        await renderEpisodes(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
+        updateDetailHero(AppState.selectedItem);
+        refreshEpisodeRatingsChartSection();
+    }
+    if (AppState.selectedEpisode?.showId === Number(show.id_tmdb)) {
+        paintEpisodeModal();
+    }
+    await refreshPendingAfterLocalChange();
+    showToast('Cambio deshecho', 'info');
 }
 
 function shouldAskToMarkPreviousEpisodes(show, episodes, episodeId) {
@@ -1247,7 +1390,7 @@ async function resolveMarkPreviousEpisodes(show, episodes, episodeId, confirmTex
     });
 }
 
-async function toggleEpisode(id_tmdb, episode) {
+async function applyEpisodeInteraction(id_tmdb, episode, { source = '', previousConfirmText = 'Marcar todos' } = {}) {
     const show = AppState.shows.find(s => s.id_tmdb === id_tmdb);
     if (!show) return;
 
@@ -1259,23 +1402,53 @@ async function toggleEpisode(id_tmdb, episode) {
         return;
     }
 
-    if (!show.capitulos_vistos) {
-        show.capitulos_vistos = [];
-    }
+    if (!Array.isArray(show.capitulos_vistos)) show.capitulos_vistos = [];
     ensureSkippedList(show);
 
-    const wasStandby = normalizeStatus(show.estado) === 'standby';
-    const wasDropped = normalizeStatus(show.estado) === 'dropped';
-    const wasPending = normalizeStatus(show.estado) === 'pending';
-    const index = show.capitulos_vistos.indexOf(episode);
-    let markedWatched = false;
-    const newlyWatchedIds = [];
-    if (index > -1) {
-        show.capitulos_vistos.splice(index, 1);
-        clearEpisodeWatchedRecord(show, episode);
+    const epCode = targetEpisode
+        ? formatEpisodeLabel(targetEpisode.seasonNumber, targetEpisode.episodeNumber)
+        : episode;
+
+    const alreadyWatched = isEpisodeWatched(show, episode);
+    let undoSnapshot = null;
+    let actionDone = null;
+    let repeatCount = 0;
+
+    if (alreadyWatched) {
+        const choice = await showWatchedEpisodeActionModal(show, targetEpisode || { id: episode });
+        if (choice !== 'repeat' && choice !== 'unwatch') {
+            return;
+        }
+        undoSnapshot = captureShowUndoSnapshot(show);
+        if (choice === 'repeat') {
+            if (!show.capitulos_visionados || typeof show.capitulos_visionados !== 'object') {
+                show.capitulos_visionados = {};
+            }
+            repeatCount = Math.max(1, getEpisodeWatchCount(show, episode)) + 1;
+            show.capitulos_visionados[episode] = repeatCount;
+            if (!show.capitulos_vistos_fecha || typeof show.capitulos_vistos_fecha !== 'object') {
+                show.capitulos_vistos_fecha = {};
+            }
+            show.capitulos_vistos_fecha[episode] = nowIso();
+            recordGamificationEpisodeActivity(show, 1);
+            bumpPendingHistoryAfterWatch();
+            actionDone = 'repeat';
+        } else {
+            const idx = show.capitulos_vistos.indexOf(episode);
+            if (idx > -1) show.capitulos_vistos.splice(idx, 1);
+            clearEpisodeWatchedRecord(show, episode);
+            actionDone = 'unwatch';
+        }
     } else {
+        if (source === 'pending-list') {
+            undoSnapshot = captureShowUndoSnapshot(show);
+        }
+        const wasStandby = normalizeStatus(show.estado) === 'standby';
+        const wasDropped = normalizeStatus(show.estado) === 'dropped';
+        const wasPending = normalizeStatus(show.estado) === 'pending';
+        const newlyWatchedIds = [];
         const previousEpisodes = episodes.filter(isEpisodeAired).filter(ep => compareEpisodeOrder(ep, targetEpisode) < 0 && !isEpisodeConsumed(show, ep.id));
-        if (await resolveMarkPreviousEpisodes(show, episodes, episode, 'Marcar todos')) {
+        if (await resolveMarkPreviousEpisodes(show, episodes, episode, previousConfirmText)) {
             previousEpisodes.forEach(ep => {
                 if (!show.capitulos_vistos.includes(ep.id)) {
                     show.capitulos_vistos.push(ep.id);
@@ -1284,22 +1457,17 @@ async function toggleEpisode(id_tmdb, episode) {
                 clearEpisodeSkipped(show, ep.id);
             });
         }
-        show.capitulos_vistos.push(episode);
-        newlyWatchedIds.push(episode);
+        if (!show.capitulos_vistos.includes(episode)) {
+            show.capitulos_vistos.push(episode);
+            newlyWatchedIds.push(episode);
+        }
         clearEpisodeSkipped(show, episode);
-        markedWatched = true;
         recordEpisodesWatched(show, newlyWatchedIds);
         bumpPendingHistoryAfterWatch();
-    }
-
-    if (wasStandby && markedWatched) {
-        show.estado = 'watching';
-    }
-    if (wasDropped && markedWatched) {
-        show.estado = 'watching';
-    }
-    if (wasPending && markedWatched) {
-        show.estado = 'watching';
+        if (wasStandby || wasDropped || wasPending) {
+            show.estado = 'watching';
+        }
+        actionDone = 'watch';
     }
 
     await refreshShowStatus(show);
@@ -1311,13 +1479,42 @@ async function toggleEpisode(id_tmdb, episode) {
     saveLocalData();
     evaluateGamification();
     syncToDrive();
+
     if (AppState.selectedItem?.tipo === 'tv' && AppState.selectedItem.id_tmdb === id_tmdb) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
         refreshEpisodeRatingsChartSection();
     }
+    if (AppState.selectedEpisode?.showId === Number(id_tmdb)) {
+        paintEpisodeModal();
+    }
     await refreshPendingAfterLocalChange();
+
+    if (actionDone === 'repeat') {
+        showToast(`Visionado repetido: ${epCode} (x${repeatCount})`, 'success', undoSnapshot ? {
+            actionLabel: 'Deshacer',
+            durationMs: 5000,
+            onAction: () => restoreShowFromUndoSnapshot(undoSnapshot),
+        } : {});
+    } else if (actionDone === 'unwatch') {
+        showToast(`Episodio desmarcado: ${epCode}`, 'info', undoSnapshot ? {
+            actionLabel: 'Deshacer',
+            durationMs: 5000,
+            onAction: () => restoreShowFromUndoSnapshot(undoSnapshot),
+        } : {});
+    } else if (undoSnapshot && actionDone === 'watch') {
+        showToast(`Visto: ${show.titulo || 'Serie'} · ${epCode}`, 'success', {
+            actionLabel: 'Deshacer',
+            durationMs: 5000,
+            onAction: () => restoreShowFromUndoSnapshot(undoSnapshot),
+        });
+    }
+}
+
+async function toggleEpisode(id_tmdb, episode, source = '') {
+    await applyEpisodeInteraction(id_tmdb, episode, { source, previousConfirmText: 'Marcar todos' });
 }
 
 
@@ -1326,17 +1523,128 @@ async function toggleEpisode(id_tmdb, episode) {
 // SINCRONIZACIÓN CON DRIVE
 // ============================================
 
+function getPendingSyncStorageKey(userId = AppState.driveUserId) {
+    return userId ? `${PENDING_SYNC_STORAGE_PREFIX}__${userId}` : PENDING_SYNC_STORAGE_PREFIX;
+}
+
+function loadPendingDriveSync(userId = AppState.driveUserId) {
+    try {
+        AppState.pendingDriveSync = localStorage.getItem(getPendingSyncStorageKey(userId)) === '1';
+    } catch (_) {
+        AppState.pendingDriveSync = false;
+    }
+}
+
+function setPendingDriveSync(pending, userId = AppState.driveUserId) {
+    AppState.pendingDriveSync = Boolean(pending);
+    try {
+        const key = getPendingSyncStorageKey(userId);
+        if (AppState.pendingDriveSync) {
+            localStorage.setItem(key, '1');
+        } else {
+            localStorage.removeItem(key);
+        }
+    } catch (_) { /* ignore */ }
+    updateSyncStatusBanner();
+}
+
+function updateSyncStatusBanner() {
+    const banner = document.getElementById('sync-status-banner');
+    const textEl = document.getElementById('sync-status-banner-text');
+    const actionBtn = document.getElementById('sync-status-banner-action');
+    if (!banner || !textEl || !actionBtn) return;
+
+    const wasHidden = banner.classList.contains('hidden');
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const hasDriveAccount = Boolean(AppState.driveUserId || AppState.isDriveConnected);
+    const authed = typeof isAuthenticated === 'function' ? isAuthenticated() : false;
+    const needsReconnect = hasDriveAccount && (!authed || !AppState.driveLoadOk);
+    const hasPendingSync = Boolean(AppState.pendingDriveSync && hasDriveAccount);
+
+    if (!offline && !(hasDriveAccount && (hasPendingSync || needsReconnect))) {
+        banner.classList.add('hidden');
+        banner.classList.remove('is-offline');
+        actionBtn.classList.add('hidden');
+        if (!wasHidden) scheduleSyncMobileChromeHeights();
+        return;
+    }
+
+    banner.classList.remove('hidden');
+    if (offline) {
+        banner.classList.add('is-offline');
+        textEl.textContent = hasDriveAccount
+            ? 'Sin conexión — guardado en este dispositivo (pendiente de subir a Drive)'
+            : 'Sin conexión — los cambios se guardan localmente en este dispositivo';
+        actionBtn.classList.add('hidden');
+    } else if (needsReconnect) {
+        banner.classList.remove('is-offline');
+        textEl.textContent = hasPendingSync
+            ? 'Cambios pendientes por subir a Drive · sesión caducada'
+            : 'Sesión de Drive caducada · reconecta para sincronizar';
+        actionBtn.textContent = 'Reconectar';
+        actionBtn.classList.remove('hidden');
+    } else {
+        banner.classList.remove('is-offline');
+        textEl.textContent = 'Cambios locales pendientes de subir a Drive';
+        actionBtn.textContent = 'Sincronizar';
+        actionBtn.classList.remove('hidden');
+    }
+
+    if (wasHidden) scheduleSyncMobileChromeHeights();
+}
+
+async function reconnectDriveFromBanner() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast('Sin conexión a internet', 'info');
+        return;
+    }
+    try {
+        if (typeof isAuthenticated === 'function' && isAuthenticated() && AppState.driveLoadOk) {
+            await syncToDriveNow({ skipGateOnAuthError: true });
+            if (!AppState.pendingDriveSync) {
+                showToast('Sincronizado con Google Drive', 'success');
+            }
+            return;
+        }
+        if (typeof isDriveServiceReady === 'function' && isDriveServiceReady()) {
+            await authenticate();
+        } else {
+            await initDriveService();
+            await authenticate();
+        }
+        updateDriveStatus(true);
+        await loadFromDrive({ silent: true });
+        if (AppState.pendingDriveSync) {
+            await syncToDriveNow({ skipGateOnAuthError: true });
+        }
+        setPendingDriveSync(false);
+        updateSyncStatusBanner();
+        showToast('Google Drive sincronizado', 'success');
+    } catch (error) {
+        console.warn('[App] No se pudo reconectar Drive desde banner:', error);
+        showToast('No se pudo reconectar Google Drive', 'error');
+    }
+}
+
 /**
  * Sincroniza datos con Google Drive en segundo plano (con debounce)
  */
 function syncToDrive() {
-    if (!isAuthenticated() || !AppState.driveLoadOk) {
+    const hasDriveAccount = Boolean(AppState.driveUserId || AppState.isDriveConnected);
+    const authed = typeof isAuthenticated === 'function' && isAuthenticated();
+    if (!hasDriveAccount && !authed) {
+        return;
+    }
+
+    setPendingDriveSync(true);
+
+    if ((typeof navigator !== 'undefined' && navigator.onLine === false) || !authed || !AppState.driveLoadOk) {
         return;
     }
 
     clearTimeout(syncToDriveTimeout);
     syncToDriveTimeout = setTimeout(() => {
-        syncToDriveNow();
+        syncToDriveNow({ skipGateOnAuthError: true });
     }, 2000);
 }
 
@@ -1361,7 +1669,7 @@ function bindSyncFlushListeners() {
     const flush = (keepalive = false) => {
         if (!isAuthenticated() || !AppState.driveLoadOk) return;
         clearTimeout(syncToDriveTimeout);
-        syncToDriveNow({ keepalive });
+        syncToDriveNow({ keepalive, skipGateOnAuthError: true });
     };
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') flush(false);
@@ -1372,19 +1680,23 @@ function bindSyncFlushListeners() {
 async function syncToDriveNow(options = {}) {
     flushSaveLocalData();
 
-    if (!AppState.driveLoadOk) {
+    const hasDriveAccount = Boolean(AppState.driveUserId || AppState.isDriveConnected);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (hasDriveAccount) setPendingDriveSync(true);
+        else updateSyncStatusBanner();
         return;
     }
 
-    const skipGateOnAuthError = Boolean(options.skipGateOnAuthError);
+    if (!AppState.driveLoadOk) {
+        if (hasDriveAccount) setPendingDriveSync(true);
+        return;
+    }
 
     if (!isAuthenticated()) {
         updateDriveStatus(false);
-        if (skipGateOnAuthError) {
-            showToast('Guardado en este dispositivo. Reconecta Google Drive en Ajustes para sincronizar.', 'info');
-        } else {
-            setDriveGateVisible(true, 'Sesión de Drive caducada. Vuelve a conectar.');
-            showToast('Sesión de Drive caducada. Vuelve a conectar.', 'error');
+        setPendingDriveSync(true);
+        if (!options.silent) {
+            showToast('Guardado localmente. Reconecta Drive cuando quieras subir cambios.', 'info');
         }
         return;
     }
@@ -1403,23 +1715,20 @@ async function syncToDriveNow(options = {}) {
         } catch (_) { /* syncToDrive will fail below if needed */ }
 
         await saveUserData(buildDrivePayload(), { keepalive });
+        setPendingDriveSync(false);
         console.log('[App] Datos sincronizados con Drive');
     } catch (error) {
         console.error('[App] Error sincronizando con Drive:', error);
+        setPendingDriveSync(true);
         if (!isAuthenticated()) {
             updateDriveStatus(false);
-            if (skipGateOnAuthError) {
-                showToast('Guardado en este dispositivo. Reconecta Google Drive en Ajustes para sincronizar.', 'info');
-            } else {
-                setDriveGateVisible(true, 'Sesión de Drive caducada. Vuelve a conectar.');
-                showToast('Sesión de Drive caducada. Vuelve a conectar.', 'error');
-            }
+            updateSyncStatusBanner();
         }
     } finally {
         AppState.isSyncing = false;
         if (AppState.syncDirty) {
             AppState.syncDirty = false;
-            syncToDriveNow();
+            syncToDriveNow({ skipGateOnAuthError: true });
         }
     }
 }
@@ -1519,22 +1828,266 @@ function scheduleSyncMobileChromeHeights() {
     });
 }
 
+function getHashForCurrentAppState() {
+    if (!document.getElementById('episode-modal')?.classList.contains('hidden')
+        && AppState.selectedEpisode?.showId && AppState.selectedEpisode?.episodeId) {
+        return `#tv/${Number(AppState.selectedEpisode.showId)}/ep/${encodeURIComponent(AppState.selectedEpisode.episodeId)}`;
+    }
+    if (!document.getElementById('person-modal')?.classList.contains('hidden')
+        && Number(AppState.selectedPerson?.id) > 0) {
+        return `#person/${Number(AppState.selectedPerson.id)}`;
+    }
+    if (!document.getElementById('list-modal')?.classList.contains('hidden')
+        && AppState.selectedListId) {
+        return `#list/${encodeURIComponent(AppState.selectedListId)}`;
+    }
+    if (!document.getElementById('detail-modal')?.classList.contains('hidden')
+        && Number(AppState.selectedItem?.id_tmdb) > 0) {
+        const tipo = AppState.selectedItem.tipo === 'movie' ? 'movie' : 'tv';
+        const id = Number(AppState.selectedItem.id_tmdb);
+        if (tipo === 'tv' && document.getElementById('detail-episodes-tab')?.classList.contains('is-active')) {
+            return `#tv/${id}/episodes`;
+        }
+        return `#${tipo}/${id}`;
+    }
+
+    if (AppState.currentTab === 'movies') {
+        return AppState.currentMoviesSubTab === 'upcoming' ? '#movies/upcoming' : '#movies';
+    }
+    if (AppState.currentTab === 'explore') {
+        return '#explore';
+    }
+    if (AppState.currentTab === 'profile') {
+        const pTab = ['series', 'movies', 'picker', 'achievements'].includes(AppState.currentProfileTab)
+            ? AppState.currentProfileTab
+            : 'series';
+        return pTab === 'series' ? '#profile' : `#profile/${pTab}`;
+    }
+    if (AppState.currentTab === 'settings') {
+        const sTab = ['general', 'guide', 'legal'].includes(AppState.currentSettingsSubTab)
+            ? AppState.currentSettingsSubTab
+            : 'general';
+        return sTab === 'general' ? '#settings' : `#settings/${sTab}`;
+    }
+    return AppState.currentSubTab === 'upcoming' ? '#series/upcoming' : '#series';
+}
+
+function syncHashForAppState({ replace = false } = {}) {
+    if (isApplyingHashRoute) return;
+    const gate = document.getElementById('drive-gate');
+    if (gate && !gate.classList.contains('hidden')) return;
+    const targetHash = getHashForCurrentAppState();
+    if (window.location.hash === targetHash) return;
+    try {
+        if (replace) {
+            history.replaceState({ seenitHash: targetHash }, '', targetHash);
+        } else {
+            history.pushState({ seenitHash: targetHash }, '', targetHash);
+        }
+    } catch (_) { /* ignore */ }
+}
+
+function hasDeepLinkRoute(rawHash) {
+    const clean = String(rawHash || '').replace(/^#\/?/, '').trim();
+    if (!clean) return false;
+    const head = (clean.split('/')[0] || '').toLowerCase();
+    return ['series', 'movies', 'explore', 'profile', 'settings', 'tv', 'movie', 'person', 'list'].includes(head);
+}
+
+async function applyHashRoute(rawHash = window.location.hash, options = {}) {
+    const clean = String(rawHash || '').replace(/^#\/?/, '').trim();
+    isApplyingHashRoute = true;
+    try {
+        if (!document.getElementById('list-picker-modal')?.classList.contains('hidden')) closeListPicker();
+        if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) closeCollectibleModal();
+        if (!document.getElementById('wrapped-modal')?.classList.contains('hidden')) closeWrappedModal();
+        if (!document.getElementById('selector-winner-modal')?.classList.contains('hidden')) closeSelectorWinnerModal();
+
+        const parts = clean ? clean.split('/').map((p) => {
+            try { return decodeURIComponent(p); } catch (_) { return p; }
+        }) : [];
+        const head = (parts[0] || '').toLowerCase();
+
+        if ((head === 'tv' || head === 'movie') && Number(parts[1]) > 0) {
+            const mediaType = head;
+            const mediaId = Number(parts[1]);
+            if (!document.getElementById('person-modal')?.classList.contains('hidden')) closePersonModal();
+            if (!document.getElementById('list-modal')?.classList.contains('hidden')) closeListModal();
+
+            if (mediaType === 'tv' && parts[2] === 'ep' && parts[3]) {
+                const detailHidden = document.getElementById('detail-modal')?.classList.contains('hidden');
+                if (detailHidden || AppState.selectedItem?.tipo !== 'tv' || Number(AppState.selectedItem?.id_tmdb) !== mediaId) {
+                    await openDetail('tv', mediaId);
+                }
+                const alreadyEp = !document.getElementById('episode-modal')?.classList.contains('hidden')
+                    && Number(AppState.selectedEpisode?.showId) === mediaId
+                    && AppState.selectedEpisode?.episodeId === parts[3];
+                if (!alreadyEp) {
+                    await openEpisodeDetail(mediaId, parts[3]);
+                }
+                return;
+            }
+
+            if (!document.getElementById('episode-modal')?.classList.contains('hidden')) {
+                closeEpisodeModal();
+            }
+            const alreadyDetail = !document.getElementById('detail-modal')?.classList.contains('hidden')
+                && AppState.selectedItem?.tipo === mediaType
+                && Number(AppState.selectedItem?.id_tmdb) === mediaId;
+            if (!alreadyDetail) {
+                await openDetail(mediaType, mediaId);
+            }
+            if (mediaType === 'tv') {
+                switchDetailTab(parts[2] === 'episodes' ? 'episodes' : 'info');
+            }
+            return;
+        }
+
+        if (head === 'person' && Number(parts[1]) > 0) {
+            const personId = Number(parts[1]);
+            if (!document.getElementById('episode-modal')?.classList.contains('hidden')) closeEpisodeModal();
+            if (!document.getElementById('list-modal')?.classList.contains('hidden')) closeListModal();
+            const alreadyPerson = !document.getElementById('person-modal')?.classList.contains('hidden')
+                && Number(AppState.selectedPerson?.id) === personId;
+            if (!alreadyPerson) {
+                await openPersonDetail(personId);
+            }
+            return;
+        }
+
+        if (head === 'list' && parts[1]) {
+            const listId = parts[1];
+            if (!document.getElementById('episode-modal')?.classList.contains('hidden')) closeEpisodeModal();
+            if (!document.getElementById('person-modal')?.classList.contains('hidden')) closePersonModal();
+            if (!document.getElementById('detail-modal')?.classList.contains('hidden')) closeModal();
+            if (AppState.currentTab !== 'profile') {
+                switchTab('profile', { skipHashSync: true });
+            }
+            openListModal(listId);
+            return;
+        }
+
+        if (!document.getElementById('episode-modal')?.classList.contains('hidden')) closeEpisodeModal();
+        if (!document.getElementById('person-modal')?.classList.contains('hidden')) closePersonModal();
+        if (!document.getElementById('list-modal')?.classList.contains('hidden')) closeListModal();
+        if (!document.getElementById('detail-modal')?.classList.contains('hidden')) closeModal();
+
+        if (head === 'movies') {
+            const sub = parts[1] === 'upcoming' ? 'upcoming' : 'pending-list';
+            if (AppState.currentTab !== 'movies') {
+                AppState.currentMoviesSubTab = sub;
+                document.querySelectorAll('#content-movies .tvst-subnav-tab').forEach(btn => btn.classList.remove('is-active'));
+                document.getElementById(`movies-subtab-${sub}`)?.classList.add('is-active');
+                document.querySelectorAll('#content-movies .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
+                document.getElementById(`movies-subtab-content-${sub}`)?.classList.remove('hidden');
+                switchTab('movies', { skipHashSync: true });
+            } else {
+                switchMoviesSubTab(sub);
+            }
+            return;
+        }
+
+        if (head === 'explore') {
+            switchTab('explore', { skipHashSync: true });
+            return;
+        }
+
+        if (head === 'profile') {
+            const pTab = ['series', 'movies', 'picker', 'achievements'].includes(parts[1]) ? parts[1] : 'series';
+            if (AppState.currentTab !== 'profile') {
+                AppState.currentProfileTab = pTab;
+                document.querySelectorAll('.tvst-profile-tab').forEach(btn => btn.classList.remove('is-active'));
+                document.getElementById(`profile-tab-${pTab}`)?.classList.add('is-active');
+                document.getElementById('profile-series-content')?.classList.toggle('hidden', pTab !== 'series');
+                document.getElementById('profile-movies-content')?.classList.toggle('hidden', pTab !== 'movies');
+                document.getElementById('profile-picker-content')?.classList.toggle('hidden', pTab !== 'picker');
+                document.getElementById('profile-achievements-content')?.classList.toggle('hidden', pTab !== 'achievements');
+                switchTab('profile', { skipHashSync: true });
+            } else {
+                switchProfileTab(pTab);
+            }
+            return;
+        }
+
+        if (head === 'settings') {
+            const sTab = ['general', 'guide', 'legal'].includes(parts[1]) ? parts[1] : 'general';
+            syncSettingsSubTabDom(sTab);
+            if (AppState.currentTab !== 'settings') {
+                switchTab('settings', { skipHashSync: true });
+            } else {
+                switchSettingsSubTab(sTab);
+            }
+            return;
+        }
+
+        if (head === 'series') {
+            const sub = parts[1] === 'upcoming' ? 'upcoming' : 'pending-list';
+            if (AppState.currentTab !== 'series') {
+                AppState.currentSubTab = sub;
+                document.querySelectorAll('#content-series .tvst-subnav-tab').forEach(btn => btn.classList.remove('is-active'));
+                document.getElementById(`series-subtab-${sub}`)?.classList.add('is-active');
+                document.querySelectorAll('#content-series .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
+                document.getElementById(`subtab-content-${sub}`)?.classList.remove('hidden');
+                switchTab('series', { skipHashSync: true });
+            } else {
+                switchSubTab(sub);
+            }
+            return;
+        }
+
+        const fallbackTab = options.useStartTabFallback ? getValidStartTab() : 'series';
+        switchTab(fallbackTab, { skipHashSync: true });
+    } finally {
+        isApplyingHashRoute = false;
+        if (options.replace) {
+            syncHashForAppState({ replace: true });
+        }
+    }
+}
+
+async function openInitialRouteAfterBoot() {
+    const startTab = getValidStartTab();
+    if (hasDeepLinkRoute(INITIAL_URL_HASH)) {
+        const cleanHead = INITIAL_URL_HASH.replace(/^#\/?/, '').split('/')[0].toLowerCase();
+        const isModalRoute = ['tv', 'movie', 'person', 'list'].includes(cleanHead);
+        if (isModalRoute) {
+            switchTab(startTab, { skipHashSync: true });
+            await renderCurrentView();
+        }
+        await applyHashRoute(INITIAL_URL_HASH, { replace: true, useStartTabFallback: true });
+        return;
+    }
+    switchTab(startTab, { replaceHash: true });
+    await renderCurrentView();
+}
+
 /**
  * Cambia entre pestañas
  * @param {string} tab - Nombre de la pestaña
  */
-function switchTab(tab) {
-    if (!document.getElementById('detail-modal')?.classList.contains('hidden')) {
-        closeModal();
+function switchTab(tab, options = {}) {
+    const prevApplying = isApplyingHashRoute;
+    if (options.skipHashSync || options.replaceHash) {
+        isApplyingHashRoute = true;
     }
-    if (!document.getElementById('episode-modal')?.classList.contains('hidden')) {
-        closeEpisodeModal();
-    }
-    if (!document.getElementById('person-modal')?.classList.contains('hidden')) {
-        closePersonModal();
-    }
-    if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) {
-        closeCollectibleModal();
+    try {
+        if (!document.getElementById('detail-modal')?.classList.contains('hidden')) {
+            closeModal();
+        }
+        if (!document.getElementById('episode-modal')?.classList.contains('hidden')) {
+            closeEpisodeModal();
+        }
+        if (!document.getElementById('person-modal')?.classList.contains('hidden')) {
+            closePersonModal();
+        }
+        if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) {
+            closeCollectibleModal();
+        }
+        if (!document.getElementById('list-modal')?.classList.contains('hidden')) {
+            closeListModal();
+        }
+    } finally {
+        isApplyingHashRoute = prevApplying;
     }
 
     AppState.currentTab = tab;
@@ -1554,6 +2107,10 @@ function switchTab(tab) {
 
     if (tab !== 'profile' && typeof closeSelectorWinnerModal === 'function') {
         closeSelectorWinnerModal();
+    }
+
+    if (!options.skipHashSync) {
+        syncHashForAppState({ replace: Boolean(options.replaceHash) });
     }
 
     Promise.resolve(renderCurrentView()).finally(() => {
@@ -1581,6 +2138,8 @@ function switchSubTab(subTab) {
     document.querySelectorAll('#content-series .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
     document.getElementById(`subtab-content-${subTab}`)?.classList.remove('hidden');
 
+    syncHashForAppState();
+
     Promise.resolve(renderCurrentView()).finally(() => {
         scheduleSyncMobileChromeHeights();
         if (subTab === 'upcoming') {
@@ -1599,6 +2158,8 @@ function switchMoviesSubTab(subTab) {
 
     document.querySelectorAll('#content-movies .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
     document.getElementById(`movies-subtab-content-${subTab}`)?.classList.remove('hidden');
+
+    syncHashForAppState();
 
     Promise.resolve(renderCurrentView()).finally(() => {
         scheduleSyncMobileChromeHeights();
@@ -1627,6 +2188,8 @@ function switchProfileTab(tab) {
         closeSelectorWinnerModal();
     }
 
+    syncHashForAppState();
+
     Promise.resolve(renderProfileView()).finally(() => {
         scheduleSyncMobileChromeHeights();
         setScrollTop(0, 'auto');
@@ -1649,6 +2212,7 @@ function switchSettingsSubTab(subTab) {
     if (AppState.currentSettingsSubTab === 'general') {
         renderSettings();
     }
+    syncHashForAppState();
     scheduleSyncMobileChromeHeights();
     setScrollTop(0, 'auto');
 }
@@ -1750,6 +2314,7 @@ function renderMoviePosterGrid(movies, { showCountdown = false, showWatchToggle 
     return movies.map(movie => {
         const countdown = showCountdown ? formatMovieCountdown(movie.fecha_estreno) : '';
         const isCompleted = normalizeStatus(movie.estado) === 'completed';
+        const watchCount = isCompleted ? getMovieWatchCount(movie) : 0;
         const poster = safeUrl(movie.portada);
         const tmdbScore = Number(movie.vote_average);
         const hasTmdbScore = showRatings && Number.isFinite(tmdbScore) && tmdbScore > 0;
@@ -1761,9 +2326,9 @@ function renderMoviePosterGrid(movies, { showCountdown = false, showWatchToggle 
             ${showCountdown && countdown ? `<div class="tvst-poster-countdown">${escapeHtml(countdown)}</div>` : ''}
             ${showWatchToggle ? `
                 <button type="button"
-                    class="tvst-movie-check${isCompleted ? ' is-watched' : ''}"
+                    class="tvst-movie-check${isCompleted ? ' is-watched' : ''}${watchCount >= 2 ? ' has-repeat' : ''}"
                     onclick="event.stopPropagation(); toggleMovieWatched(${Number(movie.id_tmdb)})"
-                    aria-label="${isCompleted ? 'Marcar como no vista' : 'Marcar como vista'}">${UI_ICONS.check}</button>
+                    aria-label="${isCompleted ? (watchCount >= 2 ? `Vista ${watchCount} veces` : 'Marcar como no vista') : 'Marcar como vista'}">${getEpisodeCheckCellHtml(watchCount)}</button>
             ` : ''}
         `;
 
@@ -1782,13 +2347,30 @@ function renderMoviePosterGrid(movies, { showCountdown = false, showWatchToggle 
     }).join('');
 }
 
+function getMovieWatchCount(movie) {
+    if (!movie || normalizeStatus(movie.estado) !== 'completed') return 0;
+    const histLen = Array.isArray(movie.watchHistory) ? movie.watchHistory.length : 0;
+    const rwCount = Number(movie.rewatchCount) || 0;
+    return Math.max(1, histLen, rwCount + 1);
+}
+
 async function toggleMovieWatched(id_tmdb) {
     const movie = AppState.movies.find(m => m.id_tmdb === id_tmdb);
     if (!movie) return;
 
     const isCompleted = normalizeStatus(movie.estado) === 'completed';
-    movie.estado = isCompleted ? 'pending' : 'completed';
-    movie.fecha_visto = isCompleted ? null : nowIso();
+    if (isCompleted) {
+        movie.estado = 'pending';
+        movie.fecha_visto = null;
+        movie.watchHistory = [];
+        movie.rewatchCount = 0;
+    } else {
+        const ts = nowIso();
+        movie.estado = 'completed';
+        movie.fecha_visto = ts;
+        movie.watchHistory = [ts];
+        movie.rewatchCount = 0;
+    }
     touchUpdatedAt(movie);
     if (!isCompleted) {
         recordGamificationCompletion('movie', id_tmdb);
@@ -1800,10 +2382,75 @@ async function toggleMovieWatched(id_tmdb) {
     if (AppState.selectedItem?.tipo === 'movie' && AppState.selectedItem.id_tmdb === id_tmdb) {
         AppState.selectedItem = { ...movie, tipo: 'movie' };
         updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
     }
 
     await renderCurrentView();
     showToast(isCompleted ? 'Película marcada como pendiente' : 'Película marcada como vista', 'success');
+}
+
+async function restoreMovieWatchUndo(snapshot) {
+    if (!snapshot) return;
+    const movie = AppState.movies.find(m => Number(m.id_tmdb) === Number(snapshot.movieId));
+    if (!movie) return;
+    movie.estado = snapshot.estado;
+    movie.fecha_visto = snapshot.fecha_visto;
+    movie.watchHistory = [...snapshot.watchHistory];
+    movie.rewatchCount = snapshot.rewatchCount;
+    touchUpdatedAt(movie);
+    saveLocalData();
+    evaluateGamification({ silent: true });
+    syncToDrive();
+    if (AppState.selectedItem?.tipo === 'movie' && Number(AppState.selectedItem.id_tmdb) === Number(movie.id_tmdb)) {
+        AppState.selectedItem = { ...movie, tipo: 'movie' };
+        updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
+    }
+    await renderCurrentView();
+    showToast('Visionado deshecho', 'info');
+}
+
+async function registerMovieRewatch(id_tmdb) {
+    const movie = AppState.movies.find(m => m.id_tmdb === id_tmdb);
+    if (!movie) return;
+
+    const undoSnapshot = {
+        movieId: Number(movie.id_tmdb),
+        estado: movie.estado,
+        fecha_visto: movie.fecha_visto || null,
+        watchHistory: Array.isArray(movie.watchHistory) ? [...movie.watchHistory] : [],
+        rewatchCount: Number(movie.rewatchCount) || 0,
+    };
+
+    const ts = nowIso();
+    const hist = Array.isArray(movie.watchHistory) ? [...movie.watchHistory] : [];
+    if (movie.fecha_visto && !hist.includes(movie.fecha_visto)) {
+        hist.push(movie.fecha_visto);
+    }
+    hist.push(ts);
+    movie.watchHistory = [...new Set(hist)].sort((a, b) => a.localeCompare(b));
+    movie.fecha_visto = ts;
+    movie.estado = 'completed';
+    movie.rewatchCount = Math.max((Number(movie.rewatchCount) || 0) + 1, Math.max(0, movie.watchHistory.length - 1));
+    const watchCount = getMovieWatchCount(movie);
+    touchUpdatedAt(movie);
+    recordGamificationCompletion('movie', id_tmdb);
+    saveLocalData();
+    evaluateGamification();
+    syncToDrive();
+
+    if (AppState.selectedItem?.tipo === 'movie' && AppState.selectedItem.id_tmdb === id_tmdb) {
+        AppState.selectedItem = { ...movie, tipo: 'movie' };
+        updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
+    }
+
+    await renderCurrentView();
+    showToast(`Vuelta a ver (x${watchCount})`, 'success', {
+        actionLabel: 'Deshacer',
+        durationMs: 5000,
+        onAction: () => restoreMovieWatchUndo(undoSnapshot),
+    });
 }
 
 async function renderMoviesView() {
@@ -2989,7 +3636,8 @@ function recordEpisodesWatched(show, episodeIds) {
     }
     const now = new Date().toISOString();
     episodeIds.forEach(id => {
-        if (id) show.capitulos_vistos_fecha[id] = now;
+        if (!id) return;
+        show.capitulos_vistos_fecha[id] = now;
     });
     if (episodeIds.length > 0) {
         recordGamificationEpisodeActivity(show, episodeIds.length);
@@ -2997,8 +3645,12 @@ function recordEpisodesWatched(show, episodeIds) {
 }
 
 function clearEpisodeWatchedRecord(show, episodeId) {
-    if (show?.capitulos_vistos_fecha && episodeId) {
+    if (!show || !episodeId) return;
+    if (show.capitulos_vistos_fecha) {
         delete show.capitulos_vistos_fecha[episodeId];
+    }
+    if (show.capitulos_visionados) {
+        delete show.capitulos_visionados[episodeId];
     }
 }
 
@@ -3095,10 +3747,14 @@ function createEpisodeCardMarkup({
         : `<div class="tvst-poster-fallback">${UI_ICONS.tv}</div>`;
 
     let rightSide = '';
+    const watchCount = getEpisodeWatchCount(show, episode.id);
+    const isEpWatched = watchCount > 0;
     if (showAction) {
-        rightSide = `<button type="button" class="tvst-check-btn" onclick="event.stopPropagation(); toggleEpisode(${show.id_tmdb}, '${escapeHtml(String(episode.id || ''))}')" aria-label="Marcar visto">${UI_ICONS.check}</button>`;
+        const sourceArg = variant === 'pending' ? ", 'pending-list'" : '';
+        rightSide = `<button type="button" class="tvst-check-btn${isEpWatched ? ' is-watched' : ''}${watchCount >= 2 ? ' has-repeat' : ''}" onclick="event.stopPropagation(); toggleEpisode(${show.id_tmdb}, '${escapeHtml(String(episode.id || ''))}'${sourceArg})" aria-label="${isEpWatched ? (watchCount >= 2 ? `Visto ${watchCount} veces` : 'Opciones de episodio visto') : 'Marcar visto'}">${getEpisodeCheckCellHtml(watchCount)}</button>`;
     } else if (variant === 'history') {
-        rightSide = `<span class="tvst-check-btn is-watched" aria-hidden="true">${UI_ICONS.check}</span>`;
+        const histCount = Math.max(1, watchCount);
+        rightSide = `<button type="button" class="tvst-check-btn is-watched${histCount >= 2 ? ' has-repeat' : ''}" onclick="event.stopPropagation(); toggleEpisode(${show.id_tmdb}, '${escapeHtml(String(episode.id || ''))}', 'pending-list')" aria-label="${histCount >= 2 ? `Visto ${histCount} veces` : 'Opciones de episodio visto'}">${getEpisodeCheckCellHtml(histCount)}</button>`;
     } else if (airMeta) {
         const meta = typeof airMeta === 'object'
             ? airMeta
@@ -3109,6 +3765,16 @@ function createEpisodeCardMarkup({
         </div>`;
     }
 
+    const showProgress = variant === 'pending' ? getShowProgressInfo(show) : null;
+    const hasSeriesProgress = Boolean(showProgress && showProgress.airedCount > 0);
+    const seriesProgressBarHtml = hasSeriesProgress ? `
+        <div class="tvst-episode-row-progress" aria-label="Progreso de la serie: ${Number(showProgress.progress) || 0}%">
+            <div class="tvst-progress-track">
+                <div class="tvst-progress-fill ${escapeHtml(showProgress.colorClass)}" style="width:${Number(showProgress.progress) || 0}%"></div>
+            </div>
+            <span class="tvst-episode-row-progress-label">${Number(showProgress.progress) || 0}%</span>
+        </div>` : '';
+
     const epIdAttr = escapeHtml(String(episode.id || ''));
     const hideSpoiler = shouldMaskEpisodeSpoilers(show, episode.id);
     const epTitleMarkup = episode.name
@@ -3117,7 +3783,7 @@ function createEpisodeCardMarkup({
             : `<p class="tvst-episode-title">${escapeHtml(episode.name)}</p>`)
         : '';
     return `
-        <article class="tvst-episode-row${variant === 'history' ? ' is-history' : ''}${normalizeStatus(show.estado) === 'standby' ? ' is-standby' : ''}"
+        <article class="tvst-episode-row${variant === 'history' ? ' is-history' : ''}${normalizeStatus(show.estado) === 'standby' ? ' is-standby' : ''}${hasSeriesProgress ? ' has-series-progress' : ''}"
             data-show-id="${show.id_tmdb}"
             data-episode-id="${epIdAttr}"
             onclick="openEpisodeDetail(${show.id_tmdb}, '${epIdAttr}')"
@@ -3134,6 +3800,7 @@ function createEpisodeCardMarkup({
                 ${badges.length ? `<div class="tvst-badges">${badges.map(b => `<span class="${escapeHtml(b.className)}">${escapeHtml(b.label)}</span>`).join('')}</div>` : ''}
             </div>
             ${rightSide}
+            ${seriesProgressBarHtml}
         </article>`;
 }
 
@@ -3611,7 +4278,7 @@ async function buildHistoryEntries(shows) {
     await mapPool(withWatched, TIMELINE_FETCH_CONCURRENCY, ensureShowSeasonMeta);
 
     const chunks = await mapPool(withWatched, TIMELINE_FETCH_CONCURRENCY, async (show) => {
-        const seasonNumbers = getWatchedSeasonNumbers(show);
+        const seasonNumbers = getWatchedSeasonNumbers(show, { lifetime: true });
         if (!seasonNumbers.length) return [];
         const episodes = await getOrderedEpisodes(show, {
             includeSpecials: shouldIncludeSpecials(),
@@ -4263,15 +4930,18 @@ function toggleItemInSelector(tipo, id_tmdb) {
     const id = Number(id_tmdb);
     if (isInSelector(type, id)) {
         removeFromSelector(type, id);
-        return;
+    } else {
+        const candidate = (AppState.selectedItem && AppState.selectedItem.tipo === type && Number(AppState.selectedItem.id_tmdb) === id)
+            ? AppState.selectedItem
+            : (getLibraryItem(type, id)
+                || (AppState.selectorSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id)
+                || (AppState.lastSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id));
+        if (candidate) {
+            addToSelector(candidate);
+        }
     }
-    const candidate = (AppState.selectedItem && AppState.selectedItem.tipo === type && Number(AppState.selectedItem.id_tmdb) === id)
-        ? AppState.selectedItem
-        : (getLibraryItem(type, id)
-            || (AppState.selectorSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id)
-            || (AppState.lastSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id));
-    if (candidate) {
-        addToSelector(candidate);
+    if (AppState.selectedItem && AppState.selectedItem.tipo === type && Number(AppState.selectedItem.id_tmdb) === id) {
+        renderDetailInfo(AppState.selectedItem);
     }
 }
 
@@ -5084,8 +5754,15 @@ function openListModal(listId) {
     if (!list) return;
     AppState.selectedListId = listId;
     AppState.listCoverPickMode = false;
+    AppState.listSearch = '';
+    AppState.listStatusFilter = 'all';
+    const searchInput = document.getElementById('list-search-input');
+    if (searchInput) searchInput.value = '';
+    const statusFilter = document.getElementById('list-status-filter');
+    if (statusFilter) statusFilter.value = 'all';
     renderListModal();
     document.getElementById('list-modal')?.classList.remove('hidden');
+    syncHashForAppState();
 }
 
 function closeListModal() {
@@ -5094,6 +5771,7 @@ function closeListModal() {
     document.getElementById('list-modal')?.classList.remove('is-cover-pick');
     document.getElementById('list-cover-hint')?.classList.add('hidden');
     document.getElementById('list-modal')?.classList.add('hidden');
+    syncHashForAppState();
 }
 
 function getListItemProgress(item, tipo) {
@@ -5118,12 +5796,20 @@ function renderListModal() {
     const hint = document.getElementById('list-cover-hint');
     const coverBtn = document.getElementById('list-cover-btn');
     const sortSelect = document.getElementById('list-sort-select');
+    const searchInput = document.getElementById('list-search-input');
+    const statusFilterSelect = document.getElementById('list-status-filter');
 
     if (titleEl) titleEl.textContent = list.name;
     if (!gridEl) return;
 
     if (sortSelect && sortSelect.value !== AppState.listSortMode) {
         sortSelect.value = AppState.listSortMode;
+    }
+    if (searchInput && searchInput.value !== (AppState.listSearch || '')) {
+        searchInput.value = AppState.listSearch || '';
+    }
+    if (statusFilterSelect && statusFilterSelect.value !== (AppState.listStatusFilter || 'all')) {
+        statusFilterSelect.value = AppState.listStatusFilter || 'all';
     }
 
     modal?.classList.toggle('is-cover-pick', Boolean(AppState.listCoverPickMode));
@@ -5132,16 +5818,31 @@ function renderListModal() {
         coverBtn.textContent = AppState.listCoverPickMode ? 'Cancelar portada' : 'Cambiar portada';
     }
 
-    const items = sortListItems(
-        list.itemIds
-            .map((id, index) => ({ item: getLibraryItem(list.tipo, id), addedIndex: index }))
-            .filter(entry => entry.item),
-        list.tipo,
-        AppState.listSortMode,
-    );
+    const baseEntries = list.itemIds
+        .map((id, index) => ({ item: getLibraryItem(list.tipo, id), addedIndex: index }))
+        .filter(entry => entry.item);
+
+    const searchNeedle = normalizeSearchText(AppState.listSearch || '');
+    const statusNeedle = AppState.listStatusFilter || 'all';
+    const filteredEntries = baseEntries.filter(({ item }) => {
+        if (statusNeedle !== 'all' && normalizeStatus(item.estado) !== statusNeedle) {
+            return false;
+        }
+        if (searchNeedle && !normalizeSearchText(item.titulo || '').includes(searchNeedle)) {
+            return false;
+        }
+        return true;
+    });
+
+    const items = sortListItems(filteredEntries, list.tipo, AppState.listSortMode);
+
+    if (!baseEntries.length) {
+        gridEl.innerHTML = `<p class="tvst-lists-empty">Esta lista está vacía. Añade títulos desde la ficha de detalle.</p>`;
+        return;
+    }
 
     if (!items.length) {
-        gridEl.innerHTML = `<p class="tvst-lists-empty">Esta lista está vacía. Añade títulos desde el menú ⋯ del detalle.</p>`;
+        gridEl.innerHTML = `<p class="tvst-lists-empty">No hay títulos que coincidan con los filtros actuales.</p>`;
         return;
     }
 
@@ -5181,20 +5882,37 @@ function renderListModal() {
 
 function sortListItems(entries, tipo, mode) {
     const sorted = [...entries];
+    const byName = (a, b) => (a.item.titulo || '').localeCompare(b.item.titulo || '', 'es', { sensitivity: 'base' });
     if (mode === 'name-asc') {
-        sorted.sort((a, b) => (a.item.titulo || '').localeCompare(b.item.titulo || '', 'es', { sensitivity: 'base' }));
+        sorted.sort(byName);
     } else if (mode === 'name-desc') {
         sorted.sort((a, b) => (b.item.titulo || '').localeCompare(a.item.titulo || '', 'es', { sensitivity: 'base' }));
+    } else if (mode === 'tmdb') {
+        sorted.sort((a, b) => (Number(b.item.vote_average) || 0) - (Number(a.item.vote_average) || 0) || byName(a, b));
+    } else if (mode === 'rating') {
+        sorted.sort((a, b) => (Number(b.item.puntuacion) || 0) - (Number(a.item.puntuacion) || 0) || byName(a, b));
     } else if (mode === 'progress') {
         sorted.sort((a, b) => {
             const pa = getListItemProgress(a.item, tipo).progress;
             const pb = getListItemProgress(b.item, tipo).progress;
-            return pb - pa || (a.item.titulo || '').localeCompare(b.item.titulo || '', 'es', { sensitivity: 'base' });
+            return pb - pa || byName(a, b);
         });
+    } else if (mode === 'year') {
+        sorted.sort((a, b) => (parseInt(getItemYearString(b.item), 10) || 0) - (parseInt(getItemYearString(a.item), 10) || 0) || byName(a, b));
     } else {
         sorted.sort((a, b) => a.addedIndex - b.addedIndex);
     }
     return sorted;
+}
+
+function onListSearchInput() {
+    AppState.listSearch = document.getElementById('list-search-input')?.value || '';
+    renderListModal();
+}
+
+function onListStatusFilterChange() {
+    AppState.listStatusFilter = document.getElementById('list-status-filter')?.value || 'all';
+    renderListModal();
 }
 
 function onListSortChange() {
@@ -5380,6 +6098,7 @@ function toggleSelectedInList(listId) {
     }
     openListPicker();
     renderProfileLists();
+    renderDetailInfo(item);
 }
 
 async function createListFromPicker() {
@@ -5699,10 +6418,10 @@ function renderWatchStats() {
         const runtime = getShowEpisodeRuntimeMinutes(show);
         const watchedIds = Array.isArray(show.capitulos_vistos) ? show.capitulos_vistos : [];
         const skippedIds = Array.isArray(show.capitulos_saltados) ? show.capitulos_saltados : [];
-        const watched = watchedIds.length;
-        totalEpisodesWatched += watched;
+        const watchedEvents = watchedIds.reduce((sum, epId) => sum + getEpisodeWatchCount(show, epId), 0);
+        totalEpisodesWatched += watchedEvents;
         totalEpisodesSkipped += skippedIds.length;
-        seriesMinutes += watched * runtime;
+        seriesMinutes += watchedEvents * runtime;
 
         if (show.favorito) seriesFavCount += 1;
 
@@ -5845,7 +6564,7 @@ function renderWatchStats() {
 
         if (normalizeStatus(movie.estado) === 'completed') {
             moviesWatchedCount += 1;
-            moviesMinutes += safeRuntime;
+            moviesMinutes += safeRuntime * getMovieWatchCount(movie);
             if (runtime > 0) {
                 moviesRuntimeKnownSum += runtime;
                 moviesRuntimeKnownCount += 1;
@@ -6348,6 +7067,71 @@ function renderProfileCards(items, type, options = {}) {
 /**
  * Renderiza la pestaña Información del detalle
  */
+function buildTmdbScoreRingMarkup(voteAverageRaw, voteCountRaw, { hero = false } = {}) {
+    const num = Number(voteAverageRaw);
+    const hasScore = Number.isFinite(num) && num > 0;
+    const score = hasScore ? Math.min(10, Math.max(0, num)) : 0;
+    const scoreText = hasScore ? score.toFixed(1) : 'N/D';
+    const radius = 21;
+    const circumference = 2 * Math.PI * radius;
+    const offset = hasScore ? circumference * (1 - (score / 10)) : circumference;
+    let tierClass = 'is-none';
+    if (hasScore) {
+        if (score >= 7.5) tierClass = 'is-high';
+        else if (score >= 5.5) tierClass = 'is-mid';
+        else tierClass = 'is-low';
+    }
+    const votesText = formatChartVotes(voteCountRaw) || 'Sin votos';
+    return `
+        <div class="tvst-tmdb-ring-card${hero ? ' is-hero' : ''}" aria-label="Nota TMDB: ${escapeHtml(scoreText)} de 10 (${escapeHtml(votesText)})">
+            <div class="tvst-tmdb-ring ${tierClass}">
+                <svg class="tvst-tmdb-ring-svg" viewBox="0 0 52 52" aria-hidden="true">
+                    <circle class="tvst-tmdb-ring-track" cx="26" cy="26" r="${radius}" />
+                    <circle class="tvst-tmdb-ring-arc" cx="26" cy="26" r="${radius}" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" />
+                </svg>
+                <span class="tvst-tmdb-ring-value">${escapeHtml(scoreText)}</span>
+            </div>
+            <div class="tvst-tmdb-ring-meta">
+                <span class="tvst-tmdb-ring-kicker">TMDB</span>
+                <span class="tvst-tmdb-ring-votes">${escapeHtml(votesText)}</span>
+            </div>
+        </div>
+    `;
+}
+
+function buildDetailMovieRewatchMarkup(item, inLibrary) {
+    if (!item || item.tipo !== 'movie' || !inLibrary) return '';
+    if (normalizeStatus(item.estado) !== 'completed') return '';
+
+    const idTmdb = Number(item.id_tmdb) || 0;
+    const watchCount = getMovieWatchCount(item);
+    const hasRepeat = watchCount >= 2;
+    const hist = Array.isArray(item.watchHistory) ? item.watchHistory : [];
+    const formatDateChip = (iso) => {
+        if (!iso) return 'Fecha guardada';
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime())
+            ? String(iso).slice(0, 10)
+            : d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+    };
+
+    return `
+        <div class="tvst-movie-rewatch-row">
+            <button type="button"
+                class="tvst-movie-rewatch-btn${hasRepeat ? ' has-repeat' : ''}"
+                onclick="registerMovieRewatch(${idTmdb})">
+                ${DETAIL_HERO_ACTION_ICONS.rewatch}
+                <span>${hasRepeat ? 'Vuelta a ver' : 'Volver a ver'}</span>
+                ${hasRepeat ? `<span class="tvst-rewatch-count-pill">x${watchCount}</span>` : ''}
+            </button>
+        </div>
+        ${hist.length ? `
+            <div class="tvst-rewatch-history-list" aria-label="Historial de visionados">
+                ${hist.map((ts, idx) => `<span class="tvst-rewatch-history-item">Visionado #${idx + 1} · ${escapeHtml(formatDateChip(ts))}</span>`).join('')}
+            </div>` : ''}
+    `;
+}
+
 function renderDetailInfo(item) {
     const container = document.getElementById('detail-info-panel');
     if (!container) return;
@@ -6355,15 +7139,18 @@ function renderDetailInfo(item) {
     const cast = item?.credits?.cast || [];
     const recommendations = item?.recommendations || [];
     const overview = item?.overview || 'Sin descripción disponible.';
-    const voteAverage = item?.vote_average !== undefined && item?.vote_average !== null ? Number(item.vote_average).toFixed(1) : 'N/D';
     const personal = item?.puntuacion && item.puntuacion > 0 ? Number(item.puntuacion) : 0;
     const providers = item?.watch_providers || [];
     const inLibrary = isItemAlreadyAdded(item.tipo, item.id_tmdb);
     const personalLabel = personal > 0 ? personal.toFixed(1) : '—';
+    const movieRewatchHtml = buildDetailMovieRewatchMarkup(item, inLibrary);
 
     const ratingControl = inLibrary ? `
         <div class="tvst-nota-modern">
-            <div class="tvst-nota-score" id="detail-personal-score">${personalLabel}</div>
+            <div class="tvst-nota-user-block">
+                <span class="tvst-nota-user-label">Tu nota</span>
+                <div class="tvst-nota-score" id="detail-personal-score">${personalLabel}</div>
+            </div>
             <div class="tvst-nota-stars" role="group" aria-label="Tu puntuación">
                 ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `
                     <button type="button"
@@ -6372,8 +7159,9 @@ function renderDetailInfo(item) {
                         aria-label="${n}">${UI_ICONS.star}</button>
                 `).join('')}
             </div>
-            <p class="tvst-nota-hint">Tu nota · toca para cambiar</p>
+            <p class="tvst-nota-hint">Toca una estrella para cambiar tu nota</p>
             ${personal > 0 ? `<button type="button" class="tvst-clear-rating" onclick="setPersonalRating(0)">Quitar nota</button>` : ''}
+            ${movieRewatchHtml}
         </div>
     ` : `
         <p class="tvst-info-overview">Añádela a tu lista para puntuarla.</p>
@@ -6383,7 +7171,6 @@ function renderDetailInfo(item) {
         <div class="tvst-info-section">
             <h3>Nota</h3>
             ${ratingControl}
-            <p class="tvst-info-overview tvst-nota-tmdb">TMDB: ${escapeHtml(String(voteAverage))}/10</p>
         </div>
         ${renderCriticaSection(item, inLibrary)}
         <div class="tvst-info-section">
@@ -6679,7 +7466,7 @@ function setPersonalRating(rating) {
     showToast(value > 0 ? 'Nota actualizada' : 'Nota eliminada', value > 0 ? 'success' : 'info');
 }
 
-function switchDetailTab(tab) {
+function switchDetailTab(tab, options = {}) {
     const infoTab = document.getElementById('detail-info-tab');
     const episodesTab = document.getElementById('detail-episodes-tab');
     const infoPanel = document.getElementById('detail-info-panel');
@@ -6697,6 +7484,11 @@ function switchDetailTab(tab) {
         episodesTab.classList.remove('is-active');
         infoPanel.classList.remove('hidden');
         episodesPanel.classList.add('hidden');
+    }
+
+    const modalVisible = !document.getElementById('detail-modal')?.classList.contains('hidden');
+    if (!options.skipHashSync && modalVisible && AppState.selectedItem?.id_tmdb) {
+        syncHashForAppState({ replace: true });
     }
 }
 
@@ -7436,6 +8228,144 @@ function setExploreTrendingTabsVisible(visible) {
     if (nav) nav.classList.toggle('hidden', !visible);
 }
 
+function setExploreFiltersBarVisible(visible) {
+    const bar = document.getElementById('explore-filters-bar');
+    if (bar) bar.classList.toggle('hidden', !visible);
+}
+
+function getActiveExploreFilterCount(filters = AppState.exploreFilters) {
+    if (!filters) return 0;
+    return [filters.subsOnly, filters.genre, filters.year, filters.minRating].filter(Boolean).length;
+}
+
+function hasActiveExploreFilters(filters = AppState.exploreFilters) {
+    return getActiveExploreFilterCount(filters) > 0;
+}
+
+function toggleExploreFilters(forceState = null) {
+    AppState.exploreFiltersOpen = typeof forceState === 'boolean'
+        ? forceState
+        : !AppState.exploreFiltersOpen;
+    syncExploreFilterControls();
+}
+
+function initExploreYearOptions() {
+    const select = document.getElementById('explore-filter-year');
+    if (!select || select.options.length > 1) return;
+    const currentYear = new Date().getFullYear();
+    const options = ['<option value="">Cualquier año</option>'];
+    for (let y = currentYear; y >= 1980; y -= 1) {
+        options.push(`<option value="${y}">${y}</option>`);
+    }
+    select.innerHTML = options.join('');
+}
+
+async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const select = document.getElementById('explore-filter-genre');
+    if (!select) return;
+
+    let genres = AppState.exploreGenresCache?.[type];
+    if (!Array.isArray(genres) && typeof window.getGenres === 'function') {
+        try {
+            genres = await window.getGenres(type);
+            if (!AppState.exploreGenresCache || typeof AppState.exploreGenresCache !== 'object') {
+                AppState.exploreGenresCache = { tv: null, movie: null };
+            }
+            AppState.exploreGenresCache[type] = genres;
+        } catch (err) {
+            console.warn('[Explore] No se pudieron cargar los géneros:', err);
+            genres = [];
+        }
+    }
+
+    const list = Array.isArray(genres) ? genres : [];
+    const currentGenre = String(AppState.exploreFilters?.genre || '');
+    const stillValid = !currentGenre || list.some(g => String(g.id) === currentGenre);
+    if (!stillValid && AppState.exploreFilters) {
+        AppState.exploreFilters.genre = '';
+    }
+
+    select.innerHTML = [
+        '<option value="">Todos los géneros</option>',
+        ...list.map(g => `<option value="${Number(g.id)}">${escapeHtml(g.name || '')}</option>`),
+    ].join('');
+    select.value = stillValid ? currentGenre : '';
+}
+
+function syncExploreFilterControls() {
+    const filters = AppState.exploreFilters || { genre: '', subsOnly: false, year: '', minRating: '' };
+    const isOpen = Boolean(AppState.exploreFiltersOpen);
+    const activeCount = getActiveExploreFilterCount(filters);
+    const bar = document.getElementById('explore-filters-bar');
+    const panel = document.getElementById('explore-filters-panel');
+    const toggleBtn = document.getElementById('explore-filters-toggle');
+    const toggleLabel = document.getElementById('explore-filters-toggle-label');
+    const subsBtn = document.getElementById('explore-filter-subs');
+    const genreSel = document.getElementById('explore-filter-genre');
+    const yearSel = document.getElementById('explore-filter-year');
+    const ratingSel = document.getElementById('explore-filter-rating');
+    const resetBtn = document.getElementById('explore-filter-reset');
+
+    if (bar) bar.classList.toggle('is-open', isOpen);
+    if (panel) panel.classList.toggle('hidden', !isOpen);
+    if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        toggleBtn.classList.toggle('has-active', activeCount > 0);
+    }
+    if (toggleLabel) {
+        toggleLabel.textContent = activeCount > 0 ? `Filtros · ${activeCount}` : 'Filtros';
+    }
+    if (subsBtn) {
+        subsBtn.classList.toggle('is-active', Boolean(filters.subsOnly));
+        subsBtn.setAttribute('aria-pressed', filters.subsOnly ? 'true' : 'false');
+    }
+    if (genreSel && genreSel.value !== String(filters.genre || '')) {
+        genreSel.value = String(filters.genre || '');
+    }
+    if (yearSel && yearSel.value !== String(filters.year || '')) {
+        yearSel.value = String(filters.year || '');
+    }
+    if (ratingSel && ratingSel.value !== String(filters.minRating || '')) {
+        ratingSel.value = String(filters.minRating || '');
+    }
+    if (resetBtn) {
+        resetBtn.classList.toggle('hidden', activeCount === 0);
+    }
+}
+
+function onExploreFilterChange() {
+    const genre = document.getElementById('explore-filter-genre')?.value || '';
+    const year = document.getElementById('explore-filter-year')?.value || '';
+    const minRating = document.getElementById('explore-filter-rating')?.value || '';
+    AppState.exploreFilters = {
+        ...AppState.exploreFilters,
+        genre,
+        year,
+        minRating,
+    };
+    syncExploreFilterControls();
+    setScrollTop(0, 'auto');
+    void renderExplore();
+}
+
+function toggleExploreSubsFilter() {
+    AppState.exploreFilters = {
+        ...AppState.exploreFilters,
+        subsOnly: !AppState.exploreFilters?.subsOnly,
+    };
+    syncExploreFilterControls();
+    setScrollTop(0, 'auto');
+    void renderExplore();
+}
+
+function resetExploreFilters() {
+    AppState.exploreFilters = { genre: '', subsOnly: false, year: '', minRating: '' };
+    syncExploreFilterControls();
+    setScrollTop(0, 'auto');
+    void renderExplore();
+}
+
 function switchExploreTrendingTab(tab) {
     const normalized = tab === 'movie' ? 'movie' : 'tv';
     if (AppState.exploreTrendingTab === normalized) {
@@ -7569,12 +8499,14 @@ async function renderExplore() {
     const query = (input?.value || '').trim();
     if (query.length >= 2) {
         setExploreTrendingTabsVisible(false);
+        setExploreFiltersBarVisible(false);
         renderSearchResults(AppState.lastSearchResults);
         return;
     }
 
     if (query.length > 0) {
         setExploreTrendingTabsVisible(false);
+        setExploreFiltersBarVisible(false);
         list.className = 'tvst-search-list';
         list.innerHTML = emptyState(
             'search',
@@ -7589,6 +8521,7 @@ async function renderExplore() {
 
     if (typeof window.getTrendingSuggestions !== 'function' || (typeof hasTmdbConfig === 'function' && !hasTmdbConfig())) {
         setExploreTrendingTabsVisible(false);
+        setExploreFiltersBarVisible(false);
         list.className = 'tvst-search-list';
         list.innerHTML = emptyState(
             'search',
@@ -7599,6 +8532,111 @@ async function renderExplore() {
     }
 
     setExploreTrendingTabsVisible(true);
+    setExploreFiltersBarVisible(true);
+    initExploreYearOptions();
+    syncExploreFilterControls();
+    void ensureExploreGenreOptions(mediaType).then(() => syncExploreFilterControls());
+
+    const filters = AppState.exploreFilters || {};
+    if (hasActiveExploreFilters(filters) && typeof window.discoverMedia === 'function') {
+        const typeLabel = mediaType === 'movie' ? 'Películas' : 'Series';
+        list.className = 'tvst-search-list';
+        list.innerHTML = `
+            <div class="tvst-explore-section-head">
+                <h2 class="tvst-explore-section-title">Descubrir · ${escapeHtml(typeLabel)}</h2>
+                <span class="tvst-explore-section-badge">TMDB Discover</span>
+            </div>
+            ${renderSkeletonList(5, 'episodes')}
+        `;
+
+        try {
+            let providerIds = [];
+            if (filters.subsOnly) {
+                const subs = getPreferences().mySubscriptions || [];
+                if (!subs.length) {
+                    list.className = 'tvst-search-list';
+                    list.innerHTML = emptyState(
+                        'search',
+                        'No tienes plataformas guardadas',
+                        {
+                            subtitle: 'Añade tus suscripciones en Ajustes para filtrar por tus plataformas.',
+                            actionLabel: 'Ir a Ajustes',
+                            actionOnClick: "switchTab('settings')",
+                        },
+                    );
+                    return;
+                }
+                if (typeof window.resolveSubscriptionProviderIds === 'function') {
+                    providerIds = await window.resolveSubscriptionProviderIds(subs, mediaType, getPreferredProviderCountry());
+                }
+                if (!providerIds.length) {
+                    list.className = 'tvst-search-list';
+                    list.innerHTML = emptyState(
+                        'search',
+                        'Sin coincidencias en tus plataformas',
+                        {
+                            subtitle: 'No encontramos identificadores de tus suscripciones para este país.',
+                            actionLabel: 'Limpiar filtros',
+                            actionOnClick: 'resetExploreFilters()',
+                        },
+                    );
+                    return;
+                }
+            }
+
+            const payload = await window.discoverMedia(mediaType, {
+                genreId: filters.genre || '',
+                providerIds,
+                watchRegion: getPreferredProviderCountry(),
+                year: filters.year || '',
+                minRating: filters.minRating || '',
+                limit: 20,
+            });
+
+            const liveQuery = (document.getElementById('search-input')?.value || '').trim();
+            if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || !hasActiveExploreFilters(AppState.exploreFilters)) {
+                return;
+            }
+
+            const results = Array.isArray(payload?.results) ? payload.results : [];
+            if (!results.length) {
+                list.className = 'tvst-search-list';
+                list.innerHTML = emptyState(
+                    'search',
+                    'Sin resultados con estos filtros',
+                    {
+                        subtitle: 'Prueba a suavizar la nota mínima o cambiar de género.',
+                        actionLabel: 'Limpiar filtros',
+                        actionOnClick: 'resetExploreFilters()',
+                    },
+                );
+                return;
+            }
+
+            list.className = 'tvst-search-list';
+            list.innerHTML = `
+                <div class="tvst-explore-section-head">
+                    <h2 class="tvst-explore-section-title">Descubrir · ${escapeHtml(typeLabel)}</h2>
+                    <span class="tvst-explore-section-badge">${results.length} títulos · TMDB</span>
+                </div>
+                ${renderExploreRowsMarkup(results, { showRank: true })}
+            `;
+        } catch (error) {
+            const liveQuery = (document.getElementById('search-input')?.value || '').trim();
+            if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType) return;
+            list.className = 'tvst-search-list';
+            list.innerHTML = emptyState(
+                'search',
+                'Error al filtrar títulos',
+                {
+                    subtitle: 'No se pudo consultar TMDB con estos filtros.',
+                    actionLabel: 'Limpiar filtros',
+                    actionOnClick: 'resetExploreFilters()',
+                },
+            );
+        }
+        return;
+    }
 
     const cachedList = AppState.trendingCache?.[mediaType] || [];
     if (cachedList.length) {
@@ -7631,7 +8669,7 @@ async function renderExplore() {
         AppState.trendingCache[mediaType] = normalized;
 
         const liveQuery = (document.getElementById('search-input')?.value || '').trim();
-        if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType) return;
+        if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || hasActiveExploreFilters(AppState.exploreFilters)) return;
 
         if (normalized.length) {
             list.className = 'tvst-trending-view';
@@ -7851,7 +8889,8 @@ function parseEpisodeIdParts(episodeId) {
 
 function getWatchedSeasonNumbers(show) {
     const seasons = new Set();
-    for (const id of show?.capitulos_vistos || []) {
+    const sourceList = show?.capitulos_vistos || [];
+    for (const id of sourceList) {
         const parts = parseEpisodeIdParts(id);
         if (parts) seasons.add(parts.season);
     }
@@ -8031,7 +9070,7 @@ async function refreshShowStatus(show) {
 
     const hasUnwatchedAiredEpisodes =
         airedEpisodes.some(ep => !isEpisodeConsumed(show, ep.id));
-    
+
     if (hasUnwatchedAiredEpisodes) {
         show.estado = 'watching';
         return show;
@@ -8206,7 +9245,8 @@ async function renderEpisodes(show) {
                     ${nextUnwatched.map(ep => {
                         const rawStill = ep.still_path ? getImageUrl(ep.still_path, 'w185') : null;
                         const still = safeUrl(rawStill);
-                        const watched = isEpisodeWatched(show, ep.id);
+                        const watchCount = getEpisodeWatchCount(show, ep.id);
+                        const watched = watchCount > 0;
                         const safeEpId = escapeHtml(ep.id);
                         const epSeasonNum = Number(ep.seasonNumber) || 0;
                         const hideSpoiler = shouldMaskEpisodeSpoilers(show, ep.id);
@@ -8220,9 +9260,9 @@ async function renderEpisodes(show) {
                                 <div class="tvst-continue-name${hideSpoiler ? ' tvst-spoiler-mask' : ''}">${hideSpoiler ? 'Título oculto' : escapeHtml(ep.name || 'Episodio')}</div>
                             </div>
                             <button type="button"
-                                class="tvst-circle-check${watched ? ' is-watched' : ''}"
+                                class="tvst-circle-check${watched ? ' is-watched' : ''}${watchCount >= 2 ? ' has-repeat' : ''}"
                                 onclick="event.stopPropagation(); toggleEpisodeAndUpdateSeason(${showIdTmdb}, '${safeEpId}', ${epSeasonNum}, 'season-${epSeasonNum}')"
-                                aria-label="${watched ? 'Desmarcar visto' : 'Marcar visto'}">${UI_ICONS.check}</button>
+                                aria-label="${watched ? (watchCount >= 2 ? `Visto ${watchCount} veces` : 'Opciones de episodio visto') : 'Marcar visto'}">${getEpisodeCheckCellHtml(watchCount)}</button>
                         </div>`;
                     }).join('')}
                 </div>`;
@@ -8282,7 +9322,8 @@ async function renderEpisodes(show) {
                         ${seasonEpisodes.map(episode => {
                             const episodeId = episode.id;
                             const safeEpisodeId = escapeHtml(episodeId);
-                            const isWatched = isEpisodeWatched(show, episodeId);
+                            const watchCount = getEpisodeWatchCount(show, episodeId);
+                            const isWatched = watchCount > 0;
                             const isSkipped = isEpisodeSkipped(show, episodeId);
                             const rawEpisodeImage = episode.still_path ? getImageUrl(episode.still_path, 'w185') : null;
                             const episodeImage = safeUrl(rawEpisodeImage);
@@ -8304,9 +9345,10 @@ async function renderEpisodes(show) {
                                     aria-label="${isSkipped ? 'Quitar salto' : 'Saltar episodio'}"
                                     title="${isSkipped ? 'Quitar salto' : 'Saltar'}">${UI_ICONS.skip}</button>
                                 <button type="button"
-                                    class="tvst-circle-check${isWatched ? ' is-watched' : ''}"
+                                    class="tvst-circle-check${isWatched ? ' is-watched' : ''}${watchCount >= 2 ? ' has-repeat' : ''}"
                                     ${aired ? '' : 'disabled'}
-                                    onclick="event.stopPropagation(); toggleEpisodeAndUpdateSeason(${showIdTmdb}, '${safeEpisodeId}', ${seasonNum}, '${escapeHtml(seasonId)}')">${UI_ICONS.check}</button>
+                                    onclick="event.stopPropagation(); toggleEpisodeAndUpdateSeason(${showIdTmdb}, '${safeEpisodeId}', ${seasonNum}, '${escapeHtml(seasonId)}')"
+                                    aria-label="${isWatched ? (watchCount >= 2 ? `Visto ${watchCount} veces` : 'Opciones de episodio visto') : 'Marcar visto'}">${getEpisodeCheckCellHtml(watchCount)}</button>
                             </div>`;
                         }).join('')}
                     </div>
@@ -8350,77 +9392,7 @@ function toggleSeasonAccordion(seasonId, seasonKey) {
  * @param {string} seasonId - ID del elemento de temporada
  */
 async function toggleEpisodeAndUpdateSeason(id_tmdb, episode, seasonNumber, seasonId) {
-    const show = AppState.shows.find(s => s.id_tmdb === id_tmdb);
-    if (!show) return;
-
-    const episodes = await getOrderedEpisodes(show, { includeSpecials: shouldIncludeSpecials() });
-    const targetEpisode = episodes.find(ep => ep.id === episode);
-
-    if (targetEpisode && !isEpisodeAired(targetEpisode)) {
-        showToast('No puedes marcar episodios con fecha posterior a la actual', 'info');
-        return;
-    }
-
-    if (!show.capitulos_vistos) {
-        show.capitulos_vistos = [];
-    }
-    ensureSkippedList(show);
-
-    const wasStandby = normalizeStatus(show.estado) === 'standby';
-    const wasDropped = normalizeStatus(show.estado) === 'dropped';
-    const wasPending = normalizeStatus(show.estado) === 'pending';
-    const index = show.capitulos_vistos.indexOf(episode);
-    let markedWatched = false;
-    const newlyWatchedIds = [];
-    if (index > -1) {
-        show.capitulos_vistos.splice(index, 1);
-        clearEpisodeWatchedRecord(show, episode);
-    } else {
-        const previousEpisodes = episodes.filter(isEpisodeAired).filter(ep => compareEpisodeOrder(ep, targetEpisode) < 0 && !isEpisodeConsumed(show, ep.id));
-        if (await resolveMarkPreviousEpisodes(show, episodes, episode, 'Sí, marcar')) {
-            previousEpisodes.forEach(ep => {
-                if (!show.capitulos_vistos.includes(ep.id)) {
-                    show.capitulos_vistos.push(ep.id);
-                    newlyWatchedIds.push(ep.id);
-                }
-                clearEpisodeSkipped(show, ep.id);
-            });
-        }
-        show.capitulos_vistos.push(episode);
-        newlyWatchedIds.push(episode);
-        clearEpisodeSkipped(show, episode);
-        markedWatched = true;
-        recordEpisodesWatched(show, newlyWatchedIds);
-        bumpPendingHistoryAfterWatch();
-    }
-
-    if (wasStandby && markedWatched) {
-        show.estado = 'watching';
-    }
-    if (wasDropped && markedWatched) {
-        show.estado = 'watching';
-    }
-    if (wasPending && markedWatched) {
-        show.estado = 'watching';
-    }
-
-    await refreshShowStatus(show);
-    touchUpdatedAt(show);
-    invalidateTimelineCaches();
-    if (normalizeStatus(show.estado) === 'completed') {
-        recordGamificationCompletion('tv', show.id_tmdb);
-    }
-    saveLocalData();
-    evaluateGamification();
-    syncToDrive();
-
-    if (AppState.selectedItem?.tipo === 'tv' && AppState.selectedItem.id_tmdb === id_tmdb) {
-        AppState.selectedItem = { ...show, tipo: 'tv' };
-        await renderEpisodes(AppState.selectedItem);
-        updateDetailHero(AppState.selectedItem);
-        refreshEpisodeRatingsChartSection();
-    }
-    await refreshPendingAfterLocalChange();
+    await applyEpisodeInteraction(id_tmdb, episode, { previousConfirmText: 'Sí, marcar' });
 }
 
 
@@ -8435,10 +9407,6 @@ async function toggleSeasonWatched(id_tmdb, seasonNumber) {
     const show = AppState.shows.find(s => s.id_tmdb === id_tmdb);
     if (!show) return;
 
-    if (!show.capitulos_vistos) {
-        show.capitulos_vistos = [];
-    }
-
     const seasonDetails = await getSeasonDetails(id_tmdb, seasonNumber);
     const episodeIds = (seasonDetails.episodes || [])
         .filter(isEpisodeAired)
@@ -8449,7 +9417,9 @@ async function toggleSeasonWatched(id_tmdb, seasonNumber) {
         return;
     }
 
-    const allWatched = episodeIds.every(id => show.capitulos_vistos.includes(id));
+    if (!Array.isArray(show.capitulos_vistos)) show.capitulos_vistos = [];
+    const watchedList = show.capitulos_vistos;
+    const allWatched = episodeIds.every(id => watchedList.includes(id));
     const watched = !allWatched;
     const wasStandby = normalizeStatus(show.estado) === 'standby';
     const wasDropped = normalizeStatus(show.estado) === 'dropped';
@@ -8458,15 +9428,15 @@ async function toggleSeasonWatched(id_tmdb, seasonNumber) {
     ensureSkippedList(show);
 
     episodeIds.forEach(episodeId => {
-        const index = show.capitulos_vistos.indexOf(episodeId);
+        const index = watchedList.indexOf(episodeId);
         if (watched) {
             if (index === -1) {
-                show.capitulos_vistos.push(episodeId);
+                watchedList.push(episodeId);
                 touchedIds.push(episodeId);
             }
             clearEpisodeSkipped(show, episodeId);
         } else if (index > -1) {
-            show.capitulos_vistos.splice(index, 1);
+            watchedList.splice(index, 1);
             clearEpisodeWatchedRecord(show, episodeId);
         }
     });
@@ -8493,6 +9463,7 @@ async function toggleSeasonWatched(id_tmdb, seasonNumber) {
     if (AppState.selectedItem?.tipo === 'tv' && AppState.selectedItem.id_tmdb === id_tmdb) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
         refreshEpisodeRatingsChartSection();
     }
@@ -8509,6 +9480,7 @@ async function persistShowEpisodeChange(show) {
     if (AppState.selectedItem?.tipo === 'tv' && AppState.selectedItem.id_tmdb === show.id_tmdb) {
         AppState.selectedItem = { ...show, tipo: 'tv' };
         await renderEpisodes(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         updateDetailHero(AppState.selectedItem);
         refreshEpisodeRatingsChartSection();
     }
@@ -8529,8 +9501,12 @@ async function toggleEpisodeSkipped(id_tmdb, episodeId) {
         return;
     }
 
+    const willSkip = !isEpisodeSkipped(show, episodeId);
+    const shouldOfferUndo = willSkip && AppState.currentTab === 'series' && AppState.currentSubTab === 'pending-list';
+    const undoSnapshot = shouldOfferUndo ? captureShowUndoSnapshot(show) : null;
+
     ensureSkippedList(show);
-    if (isEpisodeSkipped(show, episodeId)) {
+    if (!willSkip) {
         clearEpisodeSkipped(show, episodeId);
     } else {
         markEpisodeSkipped(show, episodeId);
@@ -8543,6 +9519,15 @@ async function toggleEpisodeSkipped(id_tmdb, episodeId) {
     }
 
     await persistShowEpisodeChange(show);
+
+    if (undoSnapshot) {
+        const epCode = target ? formatEpisodeLabel(target.seasonNumber, target.episodeNumber) : episodeId;
+        showToast(`Saltado: ${show.titulo || 'Serie'} · ${epCode}`, 'info', {
+            actionLabel: 'Deshacer',
+            durationMs: 5000,
+            onAction: () => restoreShowFromUndoSnapshot(undoSnapshot),
+        });
+    }
 }
 
 async function toggleSeasonSkipped(id_tmdb, seasonNumber) {
@@ -8601,7 +9586,11 @@ function mergeDetailItem(existingItem, freshDetails) {
     return {
         ...existingItem,
         ...freshDetails,
+        id_tmdb: Number(existingItem.id_tmdb) || Number(freshDetails?.id_tmdb) || 0,
         tipo: existingItem.tipo || freshDetails.tipo || 'tv',
+        titulo: (freshDetails?.titulo && freshDetails.titulo !== 'Sin título')
+            ? freshDetails.titulo
+            : (existingItem.titulo || freshDetails?.titulo || 'Sin título'),
         estado: existingItem.estado || freshDetails.estado || 'pending',
         puntuacion: Math.max(existingScore, freshScore),
         favorito: Boolean(existingItem.favorito || freshDetails?.favorito),
@@ -8609,6 +9598,15 @@ function mergeDetailItem(existingItem, freshDetails) {
         capitulos_vistos: existingItem.capitulos_vistos || freshDetails.capitulos_vistos || [],
         capitulos_saltados: existingItem.capitulos_saltados || freshDetails.capitulos_saltados || [],
         capitulos_vistos_fecha: existingItem.capitulos_vistos_fecha || freshDetails.capitulos_vistos_fecha || {},
+        capitulos_visionados: existingItem.capitulos_visionados || freshDetails.capitulos_visionados || {},
+        watchHistory: existingItem.watchHistory,
+        rewatchCount: existingItem.rewatchCount,
+        vote_average: Number(freshDetails?.vote_average) > 0
+            ? Number(freshDetails.vote_average)
+            : (Number(existingItem.vote_average) || 0),
+        vote_count: Number(freshDetails?.vote_count) > 0
+            ? Number(freshDetails.vote_count)
+            : (existingItem.vote_count ?? freshDetails?.vote_count ?? 0),
         credits: {
             ...(existingItem.credits || {}),
             ...(freshDetails.credits || {}),
@@ -8691,6 +9689,7 @@ function toggleDetailMenu(event) {
     if (item.tipo === 'movie') {
         if (st === 'completed') {
             actions.splice(4, 0, { id: 'movie-unwatch', label: 'Marcar como no vista' });
+            actions.splice(5, 0, { id: 'rewatch', label: 'Volver a ver' });
         } else {
             actions.splice(4, 0, { id: 'movie-watch', label: 'Marcar como vista' });
         }
@@ -8730,6 +9729,11 @@ async function runDetailMenuAction(action) {
         return;
     }
 
+    if (action === 'rewatch' && item.tipo === 'movie') {
+        await registerMovieRewatch(item.id_tmdb);
+        return;
+    }
+
     if (action === 'pending') {
         await updateStatus(item.tipo, item.id_tmdb, 'pending');
         const updated = item.tipo === 'tv'
@@ -8739,6 +9743,7 @@ async function runDetailMenuAction(action) {
         showToast('Marcada como pendiente', 'success');
         renderCurrentView();
         updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         return;
     }
 
@@ -8756,6 +9761,7 @@ async function runDetailMenuAction(action) {
         showToast('Marcada como ver en otro momento', 'success');
         renderCurrentView();
         updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         return;
     }
 
@@ -8766,6 +9772,7 @@ async function runDetailMenuAction(action) {
         showToast('Marcada como abandonada', 'info');
         renderCurrentView();
         updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         return;
     }
 
@@ -8776,6 +9783,7 @@ async function runDetailMenuAction(action) {
         showToast('De vuelta en viendo', 'success');
         renderCurrentView();
         updateDetailHero(AppState.selectedItem);
+        renderDetailInfo(AppState.selectedItem);
         return;
     }
 
@@ -8856,6 +9864,7 @@ function getHeroStatusInfo(item) {
 function updateDetailHero(item) {
     const hero = document.getElementById('modal-hero');
     const titleEl = document.getElementById('modal-title');
+    const tmdbRatingEl = document.getElementById('modal-hero-tmdb-rating');
     const metaEl = document.getElementById('modal-hero-meta');
     const statusEl = document.getElementById('modal-hero-status');
     const pctEl = document.getElementById('modal-hero-progress-label');
@@ -8863,6 +9872,10 @@ function updateDetailHero(item) {
     const trackEl = document.querySelector('.tvst-hero-progress-track');
 
     if (titleEl) titleEl.textContent = item.titulo || 'Sin título';
+    if (tmdbRatingEl) {
+        tmdbRatingEl.innerHTML = buildTmdbScoreRingMarkup(item?.vote_average, item?.vote_count, { hero: true });
+        tmdbRatingEl.classList.remove('hidden');
+    }
 
     if (hero) {
         const safeBg = escapeCssUrl(item.backdrop || item.portada || '');
@@ -8955,6 +9968,8 @@ const DETAIL_HERO_ACTION_ICONS = {
     remove: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12"/><path d="M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>',
     'movie-watch': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
     'movie-unwatch': '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>',
+    rewatch: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    'cancel-rewatch': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
 function buildDetailHeroActionList(item) {
@@ -8982,6 +9997,7 @@ function buildDetailHeroActionList(item) {
     if (item.tipo === 'movie') {
         if (st === 'completed') {
             actions.splice(3, 0, { id: 'movie-unwatch', label: 'Marcar como no vista' });
+            actions.splice(4, 0, { id: 'rewatch', label: 'Volver a ver' });
         } else {
             actions.splice(3, 0, { id: 'movie-watch', label: 'Marcar como vista' });
         }
@@ -9055,6 +10071,7 @@ async function openEpisodeDetail(id_tmdb, episodeId) {
 
         paintEpisodeModal();
         document.getElementById('episode-modal')?.classList.remove('hidden');
+        syncHashForAppState();
     } catch (error) {
         console.error('[App] Error abriendo episodio:', error);
         showToast('Error al cargar el episodio', 'error');
@@ -9126,12 +10143,15 @@ function paintEpisodeModal() {
         spoilerBtn.classList.toggle('hidden', !hideSpoiler);
     }
 
-    const watched = isEpisodeWatched(liveShow, episodeId);
+    const watchCount = getEpisodeWatchCount(liveShow, episodeId);
+    const watched = watchCount > 0;
     const skipped = isEpisodeSkipped(liveShow, episodeId);
     if (watchBtn) {
         watchBtn.classList.toggle('is-watched', Boolean(watched));
+        watchBtn.classList.toggle('has-repeat', watchCount >= 2);
         watchBtn.classList.toggle('is-muted', !inLibrary);
-        watchBtn.setAttribute('aria-label', inLibrary ? (watched ? 'Desmarcar visto' : 'Marcar visto') : 'Añade la serie para marcar visto');
+        watchBtn.innerHTML = getEpisodeCheckCellHtml(watchCount);
+        watchBtn.setAttribute('aria-label', inLibrary ? (watched ? (watchCount >= 2 ? `Visto ${watchCount} veces` : 'Opciones de episodio visto') : 'Marcar visto') : 'Añade la serie para marcar visto');
     }
     const skipBtn = document.getElementById('episode-skip-btn');
     if (skipBtn) {
@@ -9168,6 +10188,7 @@ function navigateEpisode(delta) {
         episode,
     };
     paintEpisodeModal();
+    syncHashForAppState({ replace: true });
 
     const scroll = document.querySelector('#episode-modal .tvst-modal-scroll');
     if (scroll) scroll.scrollTop = 0;
@@ -9176,6 +10197,7 @@ function navigateEpisode(delta) {
 function closeEpisodeModal() {
     document.getElementById('episode-modal')?.classList.add('hidden');
     AppState.selectedEpisode = null;
+    syncHashForAppState();
 }
 
 function refreshEpisodeModalWatchState() {
@@ -9220,7 +10242,7 @@ async function openPersonDetail(personId) {
             typeof getPersonCredits === 'function' ? getPersonCredits(id) : Promise.resolve([]),
         ]);
 
-        AppState.selectedPerson = { ...details, credits };
+        AppState.selectedPerson = { ...details, id, credits };
 
         const modal = document.getElementById('person-modal');
         const photoEl = document.getElementById('person-photo');
@@ -9275,6 +10297,7 @@ async function openPersonDetail(personId) {
         }
 
         modal?.classList.remove('hidden');
+        syncHashForAppState();
         const scroll = modal?.querySelector('.tvst-modal-scroll');
         if (scroll) scroll.scrollTop = 0;
     } catch (error) {
@@ -9288,6 +10311,7 @@ async function openPersonDetail(personId) {
 function closePersonModal() {
     document.getElementById('person-modal')?.classList.add('hidden');
     AppState.selectedPerson = null;
+    syncHashForAppState();
 }
 
 function openDetailFromPerson(tipo, id_tmdb) {
@@ -9404,7 +10428,7 @@ async function openDetail(type, id_tmdb) {
         if (type === 'tv') {
             document.getElementById('detail-tabs').classList.remove('hidden');
             document.getElementById('detail-episodes-tab').classList.remove('hidden');
-            switchDetailTab('info');
+            switchDetailTab('info', { skipHashSync: true });
             scheduleSyncMobileChromeHeights();
             // Info visible ya; episodios en background sin bloquear el modal
             void renderEpisodes(AppState.selectedItem);
@@ -9412,8 +10436,9 @@ async function openDetail(type, id_tmdb) {
             document.getElementById('detail-tabs').classList.add('hidden');
             document.getElementById('detail-episodes-tab').classList.add('hidden');
             document.getElementById('modal-episodes').classList.add('hidden');
-            switchDetailTab('info');
+            switchDetailTab('info', { skipHashSync: true });
         }
+        syncHashForAppState();
     } catch (error) {
         console.error('[App] Error abriendo detalle:', error);
         showToast('Error al cargar detalles', 'error');
@@ -9436,6 +10461,7 @@ function closeModal() {
     const activeTrailerFrame = document.querySelector('#detail-info-panel .tvst-trailer-frame-wrap');
     if (activeTrailerFrame) activeTrailerFrame.remove();
     AppState.selectedItem = null;
+    syncHashForAppState();
     if (AppState.currentTab === 'explore') {
         void renderExplore();
     }
@@ -9497,6 +10523,8 @@ function handleSearch(event) {
             cancelSearchDebounce();
         }
         AppState.lastSearchResults = [];
+        setExploreTrendingTabsVisible(false);
+        setExploreFiltersBarVisible(false);
         const list = document.getElementById('search-results');
         if (list) {
             list.className = 'tvst-search-list';
@@ -9509,6 +10537,8 @@ function handleSearch(event) {
         return;
     }
 
+    setExploreTrendingTabsVisible(false);
+    setExploreFiltersBarVisible(false);
     const list = document.getElementById('search-results');
     if (list) {
         list.className = 'tvst-search-list';
@@ -9621,15 +10651,19 @@ async function connectDrive() {
  * Desconecta de Google Drive
  */
 function disconnectDrive() {
+    const prevUserId = AppState.driveUserId;
     signOut();
     AppState.driveReady = false;
     AppState.driveLoadOk = false;
     AppState.syncDirty = false;
     clearTimeout(syncToDriveTimeout);
+    setPendingDriveSync(false, prevUserId);
+    setPendingDriveSync(false, null);
     clearLibraryState();
     setStoredDriveUser(null);
     updateDriveStatus(false);
     setDriveGateVisible(true);
+    updateSyncStatusBanner();
     showToast('Desconectado de Google Drive', 'info');
 }
 
@@ -9639,6 +10673,7 @@ function disconnectDrive() {
  */
 function updateDriveStatus(connected) {
     AppState.isDriveConnected = !!connected;
+    updateSyncStatusBanner();
 
     const statusDiv = document.getElementById('drive-status');
     const originHint = document.getElementById('drive-origin-hint');
@@ -9993,9 +11028,27 @@ function emptyState(icon, title, opts = {}) {
  * @param {string} message
  * @param {'success'|'error'|'info'} [type='info']
  */
-function showToast(message, type = 'info') {
+function triggerToastAction() {
+    const fn = activeToastActionCallback;
+    activeToastActionCallback = null;
+    const actionBtn = document.getElementById('toast-action');
+    actionBtn?.classList.add('hidden');
+    const toast = document.getElementById('toast');
+    clearTimeout(window.__seenitToastTimer);
+    clearTimeout(window.__seenitToastHideTimer);
+    if (toast) {
+        toast.classList.add('hidden');
+        toast.classList.remove('is-visible', 'is-leaving', 'is-success', 'is-error', 'is-info');
+    }
+    if (typeof fn === 'function') {
+        void fn();
+    }
+}
+
+function showToast(message, type = 'info', options = {}) {
     const toast = document.getElementById('toast');
     const msgEl = document.getElementById('toast-message');
+    const actionBtn = document.getElementById('toast-action');
     if (!toast || !msgEl) return;
 
     const resolved = type === 'success' || type === 'error' || type === 'info'
@@ -10003,17 +11056,32 @@ function showToast(message, type = 'info') {
         : 'info';
 
     msgEl.textContent = message;
+    if (actionBtn) {
+        if (typeof options?.onAction === 'function') {
+            activeToastActionCallback = options.onAction;
+            actionBtn.textContent = options.actionLabel || 'Deshacer';
+            actionBtn.classList.remove('hidden');
+        } else {
+            activeToastActionCallback = null;
+            actionBtn.classList.add('hidden');
+        }
+    }
+
     toast.classList.remove('hidden', 'is-success', 'is-error', 'is-info', 'is-leaving');
     toast.classList.add(`is-${resolved}`, 'is-visible');
 
+    const durationMs = Math.max(1800, Number(options?.durationMs) || 3200);
     clearTimeout(window.__seenitToastTimer);
+    clearTimeout(window.__seenitToastHideTimer);
     window.__seenitToastTimer = setTimeout(() => {
         toast.classList.add('is-leaving');
-        setTimeout(() => {
+        window.__seenitToastHideTimer = setTimeout(() => {
+            activeToastActionCallback = null;
+            actionBtn?.classList.add('hidden');
             toast.classList.add('hidden');
             toast.classList.remove('is-visible', 'is-leaving', 'is-success', 'is-error', 'is-info');
         }, 220);
-    }, 3200);
+    }, durationMs);
 }
 
 /**
@@ -10062,8 +11130,36 @@ function setupEventListeners() {
             chromeResizeTimer = setTimeout(syncMobileChromeHeights, 100);
         });
     }
+    window.addEventListener('popstate', () => {
+        const gate = document.getElementById('drive-gate');
+        if (!appInitialized || (gate && !gate.classList.contains('hidden'))) return;
+        void applyHashRoute(window.location.hash);
+    });
+    window.addEventListener('hashchange', () => {
+        const gate = document.getElementById('drive-gate');
+        if (!appInitialized || (gate && !gate.classList.contains('hidden'))) return;
+        void applyHashRoute(window.location.hash);
+    });
+    window.addEventListener('online', () => {
+        updateSyncStatusBanner();
+        if (AppState.pendingDriveSync
+            && !AppState.isSyncing
+            && typeof isDriveServiceReady === 'function'
+            && isDriveServiceReady()
+            && typeof isAuthenticated === 'function'
+            && isAuthenticated()) {
+            void syncToDriveNow();
+        }
+    });
+    window.addEventListener('offline', () => {
+        updateSyncStatusBanner();
+    });
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
+        if (!document.getElementById('episode-rewatch-modal')?.classList.contains('hidden')) {
+            resolveWatchedEpisodeModal('cancel');
+            return;
+        }
         if (!document.getElementById('app-dialog-modal')?.classList.contains('hidden')) return;
         if (!document.getElementById('selector-winner-modal')?.classList.contains('hidden')) {
             closeSelectorWinnerModal();
@@ -14899,6 +15995,16 @@ window.isEpisodeAired = isEpisodeAired;
 window.escapeHtml = escapeHtml;
 window.invalidateTimelineCaches = invalidateTimelineCaches;
 window.showToast = showToast;
+window.triggerToastAction = triggerToastAction;
+window.reconnectDriveFromBanner = reconnectDriveFromBanner;
+window.resolveWatchedEpisodeModal = resolveWatchedEpisodeModal;
+window.registerMovieRewatch = registerMovieRewatch;
+window.toggleExploreFilters = toggleExploreFilters;
+window.onExploreFilterChange = onExploreFilterChange;
+window.toggleExploreSubsFilter = toggleExploreSubsFilter;
+window.resetExploreFilters = resetExploreFilters;
+window.onListSearchInput = onListSearchInput;
+window.onListStatusFilterChange = onListStatusFilterChange;
 window.mergeLibraries = mergeLibraries;
 window.applyGamificationAppearance = applyGamificationAppearance;
 window.clearItemTombstone = clearItemTombstone;

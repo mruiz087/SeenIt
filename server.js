@@ -20,6 +20,8 @@ const TMDB_API_BASE = 'https://api.themoviedb.org/3';
 const ALLOWED_TMDB_PATH_PATTERNS = [
     /^\/search\/(multi|movie|tv)$/,
     /^\/trending\/(all|movie|tv)\/(day|week)$/,
+    /^\/discover\/(movie|tv)$/,
+    /^\/genre\/(movie|tv)\/list$/,
     /^\/movie\/\d+$/,
     /^\/movie\/\d+\/videos$/,
     /^\/movie\/\d+\/release_dates$/,
@@ -44,6 +46,19 @@ const ALLOWED_TMDB_QUERY_PARAMS = new Set([
     'language',
     'include_video_language',
     'region',
+    'watch_region',
+    'with_genres',
+    'with_watch_providers',
+    'with_watch_monetization_types',
+    'vote_average.gte',
+    'vote_count.gte',
+    'first_air_date_year',
+    'primary_release_year',
+    'first_air_date.gte',
+    'first_air_date.lte',
+    'primary_release_date.gte',
+    'primary_release_date.lte',
+    'sort_by',
 ]);
 
 const ALLOWED_APPEND_TOKEN_RE = /^(credits|recommendations|videos|watch\/providers|release_dates|translations|season\/\d{1,3})$/;
@@ -69,6 +84,7 @@ function getTmdbCacheTtlMs(endpoint, status, hasSeasonAppend) {
     if (status === 404) return 5 * 60 * 1000;
     if (status !== 200) return 0;
     if (endpoint.startsWith('/search/')) return 5 * 60 * 1000;
+    if (endpoint.startsWith('/genre/') || endpoint.startsWith('/watch/providers/')) return 24 * 60 * 60 * 1000;
     if (endpoint.includes('/season/') || hasSeasonAppend) return 30 * 60 * 1000;
     return 15 * 60 * 1000;
 }

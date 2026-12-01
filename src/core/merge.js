@@ -56,6 +56,9 @@ export function mergeMovieOrShow(localItem, remoteItem, kind) {
     if ((!Array.isArray(merged.paises) || !merged.paises.length) && Array.isArray(loser.paises) && loser.paises.length) {
         merged.paises = loser.paises;
     }
+    if (!merged.vote_count && loser.vote_count) {
+        merged.vote_count = loser.vote_count;
+    }
     return kind === 'movie' ? normalizeStoredMovie(merged) : normalizeStoredShow(merged);
 }
 

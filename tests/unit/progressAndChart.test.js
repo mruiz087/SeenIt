@@ -6,8 +6,12 @@ import {
 } from '../../src/core/episode-chart.js';
 import { normalizeStatus } from '../../src/core/normalizers.js';
 import {
+    getEpisodeWatchCount,
     getShowProgressInfo,
     isEpisodeAired,
+    isEpisodeConsumed,
+    isEpisodeSkipped,
+    isEpisodeWatched,
     needsProfileStatusReconcile,
 } from '../../src/core/progress.js';
 
@@ -70,6 +74,36 @@ describe('getShowProgressInfo & needsProfileStatusReconcile', () => {
             .toBe('tvst-progress-red');
         expect(getShowProgressInfo({ estado: 'standby', episodios_emitidos: 10, episodios_vistos_count: 4 }).colorClass)
             .toBe('tvst-progress-amber');
+    });
+
+    it('tracks per-episode repeat counts without altering unique completion progress', () => {
+        const show = {
+            tipo: 'tv',
+            estado: 'watching',
+            status: 'Ended',
+            capitulos_vistos: ['S01E01', 'S01E02'],
+            capitulos_saltados: ['S01E03'],
+            capitulos_visionados: {
+                S01E01: 3,
+                S01E04: 2, // ignorado si no está en capitulos_vistos
+            },
+            episodios_emitidos: 4,
+            episodios_vistos_count: 2,
+            episodios_consumidos_count: 3,
+        };
+
+        expect(isEpisodeWatched(show, 'S01E01')).toBe(true);
+        expect(getEpisodeWatchCount(show, 'S01E01')).toBe(3);
+        expect(getEpisodeWatchCount(show, 'S01E02')).toBe(1);
+        expect(isEpisodeSkipped(show, 'S01E03')).toBe(true);
+        expect(getEpisodeWatchCount(show, 'S01E03')).toBe(0);
+        expect(getEpisodeWatchCount(show, 'S01E04')).toBe(0);
+        expect(isEpisodeConsumed(show, 'S01E04')).toBe(false);
+
+        const info = getShowProgressInfo(show);
+        expect(info.progress).toBe(75);
+        expect(info.colorClass).toBe('tvst-progress-green');
+        expect(needsProfileStatusReconcile(show)).toBe(false);
     });
 
     it('detects desynchronized show states requiring reconcile', () => {

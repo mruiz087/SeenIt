@@ -215,4 +215,249 @@ test.describe('SeenIt smoke E2E flow', () => {
         expect(consoleErrors).toEqual([]);
         expect(pageErrors).toEqual([]);
     });
+
+    test('supports pending progress bar, 5s undo, TMDB ring, rewatch, offline banner, hash back navigation, explore discover & list filters', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/tv/100/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [
+                            { episode_number: 1, name: 'Piloto', air_date: '2024-01-01', vote_average: 8.4, vote_count: 100 },
+                            { episode_number: 2, name: 'Desenlace', air_date: '2024-01-08', vote_average: 9.0, vote_count: 140 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/100')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 100,
+                        name: 'Serie Prueba',
+                        status: 'Ended',
+                        number_of_seasons: 1,
+                        vote_average: 8.6,
+                        vote_count: 1500,
+                        overview: 'Serie de prueba.',
+                        genres: [{ id: 18, name: 'Drama' }],
+                        seasons: [{ season_number: 1, episode_count: 2, air_date: '2024-01-01' }],
+                    }),
+                });
+            }
+            if (url.includes('/movie/200')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 200,
+                        title: 'Película Clásica',
+                        release_date: '2020-06-15',
+                        vote_average: 8.1,
+                        vote_count: 2200,
+                        overview: 'Película de prueba.',
+                        genres: [{ id: 18, name: 'Drama' }],
+                    }),
+                });
+            }
+            if (url.includes('/genre/tv/list')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ genres: [{ id: 18, name: 'Drama' }, { id: 35, name: 'Comedia' }] }),
+                });
+            }
+            if (url.includes('/discover/tv')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        page: 1,
+                        total_results: 1,
+                        results: [
+                            { id: 300, name: 'Drama Descubierta', first_air_date: '2023-05-10', vote_average: 8.3, vote_count: 420 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/trending/tv/day')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { id: 301, name: 'Tendencia Top', first_air_date: '2025-01-01', vote_average: 7.9, vote_count: 300 },
+                        ],
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            const seeded = {
+                movies: [
+                    {
+                        id_tmdb: 200,
+                        tipo: 'movie',
+                        titulo: 'Película Clásica',
+                        estado: 'completed',
+                        fecha_visto: '2025-04-01T20:00:00.000Z',
+                        watchHistory: ['2025-04-01T20:00:00.000Z'],
+                        vote_average: 8.1,
+                        vote_count: 2200,
+                        puntuacion: 9,
+                        fecha_estreno: '2020-06-15',
+                        updatedAt: '2025-04-01T20:00:00.000Z',
+                    },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 100,
+                        tipo: 'tv',
+                        titulo: 'Serie Prueba',
+                        estado: 'watching',
+                        capitulos_vistos: ['S01E01'],
+                        capitulos_saltados: [],
+                        capitulos_vistos_fecha: {
+                            S01E01: '2026-05-01T18:00:00.000Z',
+                        },
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 2 }],
+                        episodios_emitidos: 2,
+                        episodios_vistos_count: 1,
+                        episodios_consumidos_count: 1,
+                        episode_run_time: 45,
+                        status: 'Ended',
+                        vote_average: 8.6,
+                        vote_count: 1500,
+                        overview: 'Serie de prueba.',
+                        puntuacion: 8,
+                        fecha_estreno: '2024-01-01',
+                        updatedAt: '2026-05-01T18:00:00.000Z',
+                    },
+                ],
+                lists: [
+                    {
+                        id: 'lst_drama',
+                        name: 'Favoritas TV',
+                        tipo: 'tv',
+                        itemIds: [100],
+                        coverId: 100,
+                        updatedAt: '2026-05-01T18:00:00.000Z',
+                    },
+                ],
+                selectorItems: [],
+                lastModified: '2026-05-01T18:00:00.000Z',
+            };
+            localStorage.setItem('seenit_data', JSON.stringify(seeded));
+        });
+
+        // 1. Deep-link + Pending list progress bar & 5s Undo
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+        await expect(page.locator('#pending-list-container')).toContainText('T01 | E02');
+        await expect(page.locator('#pending-list-container .tvst-episode-row.has-series-progress .tvst-episode-row-progress-label')).toHaveText('50%');
+
+        // Marcar E02 -> Toast Undo aparece y al pulsar Deshacer vuelve E02 a pendiente
+        await page.locator('#pending-list-container .tvst-episode-row:not(.is-history) .tvst-check-btn').click();
+        await expect(page.locator('#toast-action')).toBeVisible();
+        await expect(page.locator('#toast-action')).toHaveText('Deshacer');
+        await page.locator('#toast-action').click();
+        await expect(page.locator('#pending-list-container .tvst-episode-row:not(.is-history)')).toContainText('T01 | E02');
+
+        // Completar E02 de verdad para pasar a completed
+        await page.locator('#pending-list-container .tvst-episode-row:not(.is-history) .tvst-check-btn').click();
+        await expect(page.locator('#pending-list-container .tvst-episode-row:not(.is-history)')).toHaveCount(0);
+        await expect(page.locator('#pending-list-container .tvst-episode-row.is-history').last()).toContainText('T01 | E02');
+
+        // 1b. Pulsar episodio ya visto abre el modal de opciones (repeat vs desmarcar) y muestra x2
+        const e01HistoryRow = page.locator('#pending-list-container .tvst-episode-row.is-history', { hasText: 'T01 | E01' });
+        await e01HistoryRow.locator('.tvst-check-btn').click();
+        await expect(page.locator('#episode-rewatch-modal')).toBeVisible();
+        await page.locator('#episode-rewatch-repeat-btn').click();
+        await expect(page.locator('#episode-rewatch-modal')).toBeHidden();
+        await expect(e01HistoryRow.locator('.tvst-check-btn .tvst-check-count')).toHaveText('x2');
+
+        // 2. Abrir ficha de la serie -> Anillo TMDB dentro del banner encima del título, sin botones + Selector / Listas, y Episodios con x2
+        await page.evaluate(() => window.openDetail('tv', 100));
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.location.hash)).toBe('#tv/100');
+        await expect(page.locator('#modal-hero-tmdb-rating .tvst-tmdb-ring-value')).toHaveText('8.6');
+        await expect(page.locator('#modal-hero-tmdb-rating .tvst-tmdb-ring-votes')).toHaveText('1.5k votos');
+        await expect(page.locator('#detail-info-panel .tvst-detail-quick-btn')).toHaveCount(0);
+
+        // En Episodios, desplegar Temporada 1: E01 muestra x2 y al pulsar E02 ya visto se puede desmarcar desde el modal
+        await page.locator('#detail-episodes-tab').click();
+        await page.locator('#episodes-list .tvst-season-header').first().click();
+        const detailEpChecks = page.locator('#season-1 .tvst-circle-check');
+        await expect(detailEpChecks.first().locator('.tvst-check-count')).toHaveText('x2');
+        await detailEpChecks.nth(1).click();
+        await expect(page.locator('#episode-rewatch-modal')).toBeVisible();
+        await page.locator('#episode-rewatch-unwatch-btn').click();
+        await expect(detailEpChecks.nth(1)).not.toHaveClass(/is-watched/);
+
+        // Botón Atrás cierra el modal de detalle y vuelve a #series
+        await page.goBack();
+        await expect(page.locator('#detail-modal')).toBeHidden();
+
+        // 2b. Rewatch en película completada incrementa x2 y x3
+        await page.evaluate(() => window.openDetail('movie', 200));
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        await page.locator('#detail-info-panel .tvst-movie-rewatch-btn').click();
+        await expect(page.locator('#detail-info-panel .tvst-rewatch-count-pill')).toHaveText('x2');
+        await page.locator('#detail-info-panel .tvst-movie-rewatch-btn').click();
+        await expect(page.locator('#detail-info-panel .tvst-rewatch-count-pill')).toHaveText('x3');
+        await page.goBack();
+        await expect(page.locator('#detail-modal')).toBeHidden();
+
+        // 3. Indicador Offline condicional
+        await expect(page.locator('#sync-status-banner')).toBeHidden();
+        await context.setOffline(true);
+        await expect(page.locator('#sync-status-banner')).toBeVisible();
+        await expect(page.locator('#sync-status-banner-text')).toContainText('Sin conexión');
+        await context.setOffline(false);
+        await expect(page.locator('#sync-status-banner')).toBeHidden();
+
+        // 4. Explorar con filtros colapsados por defecto y todos visibles al desplegar
+        await page.locator('.tvst-bottom-nav-btn[data-tab="explore"]').click();
+        await expect(page.locator('#explore-filters-bar')).toBeVisible();
+        await expect(page.locator('#explore-filters-toggle')).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.locator('#explore-filters-panel')).toBeHidden();
+        await page.locator('#explore-filters-toggle').click();
+        await expect(page.locator('#explore-filters-toggle')).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator('#explore-filters-panel')).toBeVisible();
+        await expect(page.locator('#explore-filter-subs')).toBeVisible();
+        await expect(page.locator('#explore-filter-genre')).toBeVisible();
+        await expect(page.locator('#explore-filter-year')).toBeVisible();
+        await expect(page.locator('#explore-filter-rating')).toBeVisible();
+        await page.locator('#explore-filter-genre').selectOption('18');
+        await expect(page.locator('#search-results')).toContainText('Drama Descubierta');
+        await page.locator('#explore-filter-reset').click();
+        await expect(page.locator('#search-results')).toContainText('Tendencia Top');
+
+        // 5. Lista personalizada: filtro de búsqueda, estado y ordenación
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.evaluate(() => window.openListModal('lst_drama'));
+        await expect(page.locator('#list-modal')).toBeVisible();
+        await page.locator('#list-search-input').fill('inexistente');
+        await expect(page.locator('#list-modal-grid')).toContainText('No hay títulos que coincidan');
+        await page.locator('#list-search-input').fill('');
+        await page.locator('#list-sort-select').selectOption('tmdb');
+        await expect(page.locator('#list-modal-grid .tvst-list-item')).toHaveCount(1);
+
+        expect(pageErrors).toEqual([]);
+    });
 });

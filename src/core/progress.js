@@ -14,6 +14,12 @@ export function isEpisodeWatched(show, episodeId) {
     return Boolean(show?.capitulos_vistos?.includes(episodeId));
 }
 
+export function getEpisodeWatchCount(show, episodeId) {
+    if (!show || !episodeId || !isEpisodeWatched(show, episodeId)) return 0;
+    const raw = Math.floor(Number(show?.capitulos_visionados?.[episodeId]));
+    return Number.isFinite(raw) && raw >= 2 ? raw : 1;
+}
+
 /** Visto o saltado: ya no pendiente. */
 export function isEpisodeConsumed(show, episodeId) {
     return isEpisodeWatched(show, episodeId) || isEpisodeSkipped(show, episodeId);
@@ -38,16 +44,17 @@ export function isEpisodeAired(episode, nowDate = null) {
 }
 
 export function getShowProgressInfo(show) {
-    const watchedCount = Number(show.episodios_vistos_count || 0);
     const airedCount = Number(show.episodios_emitidos || 0);
+    const normalizedStatus = normalizeStatus(show.estado);
+    const officialStatus = getOfficialStatus(show);
+    const isOfficialEnded = officialStatus === 'ended' || officialStatus === 'canceled';
+
+    const watchedCount = Number(show.episodios_vistos_count || 0);
     const consumedCount = Number(show.episodios_consumidos_count);
     const progressBase = Number.isFinite(consumedCount) && consumedCount >= 0 && show.episodios_consumidos_count != null
         ? consumedCount
         : watchedCount;
     const progress = airedCount > 0 ? Math.min(100, Math.round((progressBase / airedCount) * 100)) : 0;
-    const normalizedStatus = normalizeStatus(show.estado);
-    const officialStatus = getOfficialStatus(show);
-    const isOfficialEnded = officialStatus === 'ended' || officialStatus === 'canceled';
 
     let colorClass = 'tvst-progress-gray';
     if (normalizedStatus === 'dropped') {

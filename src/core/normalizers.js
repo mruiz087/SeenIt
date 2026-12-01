@@ -198,6 +198,44 @@ export function normalizeDeletedSelectorKeys(raw) {
     }).filter(Boolean);
 }
 
+export function normalizeShowRewatch(raw = null) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const activeEpisodes = Array.isArray(src.activeEpisodes)
+        ? [...new Set(src.activeEpisodes.map(v => String(v || '').trim()).filter(Boolean))]
+        : [];
+    const activeSkipped = Array.isArray(src.activeSkipped)
+        ? [...new Set(src.activeSkipped.map(v => String(v || '').trim()).filter(Boolean))]
+        : [];
+    const activeDates = {};
+    if (src.activeDates && typeof src.activeDates === 'object') {
+        for (const [epId, ts] of Object.entries(src.activeDates)) {
+            if (epId && typeof ts === 'string' && ts) {
+                activeDates[epId] = ts;
+            }
+        }
+    }
+    const history = Array.isArray(src.history)
+        ? src.history
+            .filter(entry => entry && typeof entry === 'object')
+            .map((entry, idx) => ({
+                cycle: Math.max(1, Number(entry.cycle) || (idx + 1)),
+                startedAt: typeof entry.startedAt === 'string' ? entry.startedAt : '',
+                completedAt: typeof entry.completedAt === 'string' ? entry.completedAt : '',
+                watchedCount: Math.max(0, Number(entry.watchedCount) || 0),
+            }))
+        : [];
+    const count = Math.max(0, Number(src.count) || 0, history.length);
+    return {
+        count,
+        active: Boolean(src.active),
+        startedAt: typeof src.startedAt === 'string' ? src.startedAt : '',
+        activeEpisodes,
+        activeSkipped,
+        activeDates,
+        history,
+    };
+}
+
 export function normalizeStoredMovie(movie) {
     const normalized = { ...movie };
     normalized.tipo = 'movie';
@@ -207,6 +245,9 @@ export function normalizeStoredMovie(movie) {
     const score = Number(normalized.puntuacion);
     normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
     normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    if (normalized.vote_count != null) {
+        normalized.vote_count = Math.max(0, Number(normalized.vote_count) || 0);
+    }
     if (normalized.release_date_country) {
         normalized.release_date_country = String(normalized.release_date_country).trim().toUpperCase();
     }
@@ -228,6 +269,19 @@ export function normalizeStoredMovie(movie) {
     normalized.fecha_visto = typeof normalized.fecha_visto === 'string' && normalized.fecha_visto
         ? normalized.fecha_visto
         : null;
+    const rawHistory = Array.isArray(movie?.watchHistory)
+        ? movie.watchHistory.filter(ts => typeof ts === 'string' && ts.trim()).map(ts => ts.trim())
+        : [];
+    const watchHistorySet = new Set(rawHistory);
+    if (normalized.fecha_visto) {
+        watchHistorySet.add(normalized.fecha_visto);
+    }
+    normalized.watchHistory = [...watchHistorySet].sort((a, b) => a.localeCompare(b));
+    normalized.rewatchCount = Math.max(
+        0,
+        Number(movie?.rewatchCount) || 0,
+        Math.max(0, normalized.watchHistory.length - 1),
+    );
     normalized.updatedAt = normalized.updatedAt || normalized.lastModified || nowIso();
     return normalized;
 }
@@ -241,6 +295,18 @@ export function normalizeStoredShow(show) {
     normalized.capitulos_vistos_fecha = normalized.capitulos_vistos_fecha && typeof normalized.capitulos_vistos_fecha === 'object'
         ? normalized.capitulos_vistos_fecha
         : {};
+    const watchedEpisodeSet = new Set(normalized.capitulos_vistos);
+    const normalizedWatchCounts = {};
+    if (show?.capitulos_visionados && typeof show.capitulos_visionados === 'object') {
+        for (const [epIdRaw, countRaw] of Object.entries(show.capitulos_visionados)) {
+            const epId = String(epIdRaw || '').trim();
+            const countNum = Math.floor(Number(countRaw));
+            if (epId && watchedEpisodeSet.has(epId) && Number.isFinite(countNum) && countNum >= 2) {
+                normalizedWatchCounts[epId] = countNum;
+            }
+        }
+    }
+    normalized.capitulos_visionados = normalizedWatchCounts;
     normalized.temporadas = Array.isArray(normalized.temporadas) ? normalized.temporadas.map(season => ({
         ...season,
         especial: Boolean(season.especial || season.numero === 0),
@@ -253,6 +319,9 @@ export function normalizeStoredShow(show) {
     const score = Number(normalized.puntuacion);
     normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
     normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    if (normalized.vote_count != null) {
+        normalized.vote_count = Math.max(0, Number(normalized.vote_count) || 0);
+    }
     normalized.continueBoostAt = typeof normalized.continueBoostAt === 'string' ? normalized.continueBoostAt : '';
     if (show && 'next_episode_to_air' in show) {
         normalized.next_episode_to_air = show.next_episode_to_air && typeof show.next_episode_to_air === 'object'

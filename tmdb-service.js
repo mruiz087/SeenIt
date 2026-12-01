@@ -56,6 +56,9 @@ const personDetailsCache = new Map();
 const personCreditsCache = new Map();
 const searchMultiCache = new Map();
 const trendingCache = new Map();
+const genresCache = new Map();
+const providerDirectoryCache = new Map();
+const discoverCache = new Map();
 const inflightTmdbFetch = new Map();
 
 const SEASON_CACHE_STORAGE_KEY = 'seenit_tmdb_seasons_v1';
@@ -1131,6 +1134,7 @@ function normalizeMovieData(data) {
         coleccion: extractCollectionFromTmdb(data),
         overview: data.overview,
         vote_average: data.vote_average,
+        vote_count: Number(data.vote_count) || 0,
         runtime: data.runtime,
         credits: {
             cast: (data.credits?.cast || []).slice(0, 8).map(person => ({
@@ -1178,6 +1182,7 @@ function normalizeTVData(data) {
         paises: extractCountryCodesFromTmdb(data),
         overview: data.overview,
         vote_average: data.vote_average,
+        vote_count: Number(data.vote_count) || 0,
         numero_temporadas: data.number_of_seasons,
         episode_run_time: Array.isArray(data.episode_run_time) && data.episode_run_time.length
             ? Math.round(data.episode_run_time.reduce((a, b) => a + b, 0) / data.episode_run_time.length)
@@ -1319,6 +1324,8 @@ function clearWatchProvidersCache() {
     movieDetailsCache.clear();
     tvDetailsCache.clear();
     collectionDetailsCache.clear();
+    providerDirectoryCache.clear();
+    discoverCache.clear();
 }
 
 async function getCollectionDetails(collectionId) {
@@ -1567,6 +1574,139 @@ async function getTrendingSuggestions(typeOrLimit = 'all', limitOrOptions = 10, 
     }
 }
 
+function normalizeProviderKey(raw) {
+    const name = String(raw || '').trim();
+    if (!name) return '';
+    const lower = name.toLowerCase();
+    if (/netflix/.test(lower)) return 'netflix';
+    if (!/amazon\s*channel/.test(lower) && /amazon\s*prime|prime\s*video|^amazon(\s+video)?$/.test(lower)) return 'prime video';
+    if (/disney/.test(lower)) return 'disney+';
+    if (!/channel/.test(lower) && /\bhbo\b|hbo max|\bmax\b/.test(lower)) return 'max';
+    if (/movistar/.test(lower)) return 'movistar plus+';
+    if (!/channel/.test(lower) && /apple\s*tv/.test(lower)) return 'apple tv';
+    if (!/channel/.test(lower) && /skyshowtime|sky showtime/.test(lower)) return 'skyshowtime';
+    if (/rtve/.test(lower)) return 'rtve';
+    if (!/channel/.test(lower) && /atresplayer|atresmedia|atres media/.test(lower)) return 'atresplayer';
+    if (!/channel/.test(lower) && /filmin/.test(lower)) return 'filmin';
+    if (!/channel/.test(lower) && /rakuten/.test(lower)) return 'rakuten';
+    return lower;
+}
+
+async function getGenres(mediaType = 'tv', options = {}) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const cached = getTimedCache(genresCache, type, 24 * 60 * 60 * 1000);
+    if (cached) return cached;
+
+    try {
+        const response = await fetchTMDB(`/genre/${type}/list`, {}, options);
+        const list = (Array.isArray(response?.genres) ? response.genres : [])
+            .filter(g => g && Number(g.id) > 0 && g.name)
+            .map(g => ({ id: Number(g.id), name: String(g.name).trim() }));
+        setTimedCache(genresCache, type, list, 10);
+        return list;
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            console.warn('[TMDB] Error obteniendo géneros:', error);
+        }
+        return [];
+    }
+}
+
+async function getWatchProviderDirectory(mediaType = 'tv', countryCode = getPreferredProviderCountryCode(), options = {}) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const region = String(countryCode || getPreferredProviderCountryCode() || 'ES').trim().toUpperCase();
+    const cacheKey = `${type}:${region}`;
+    const cached = getTimedCache(providerDirectoryCache, cacheKey, 24 * 60 * 60 * 1000);
+    if (cached) return cached;
+
+    try {
+        const response = await fetchTMDB(`/watch/providers/${type}`, { watch_region: region }, options);
+        const list = (Array.isArray(response?.results) ? response.results : [])
+            .filter(p => p && Number(p.provider_id) > 0 && p.provider_name)
+            .map(p => ({
+                provider_id: Number(p.provider_id),
+                provider_name: String(p.provider_name).trim(),
+                normalizedKey: normalizeProviderKey(p.provider_name),
+            }));
+        setTimedCache(providerDirectoryCache, cacheKey, list, 20);
+        return list;
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            console.warn('[TMDB] Error obteniendo directorio de plataformas:', error);
+        }
+        return [];
+    }
+}
+
+async function resolveSubscriptionProviderIds(subscriptions = [], mediaType = 'tv', countryCode = getPreferredProviderCountryCode(), options = {}) {
+    const wantedKeys = new Set((Array.isArray(subscriptions) ? subscriptions : []).map(normalizeProviderKey).filter(Boolean));
+    if (!wantedKeys.size) return [];
+    const directory = await getWatchProviderDirectory(mediaType, countryCode, options);
+    const ids = new Set();
+    for (const provider of directory) {
+        if (wantedKeys.has(provider.normalizedKey)) {
+            ids.add(provider.provider_id);
+        }
+    }
+    return [...ids];
+}
+
+async function discoverMedia(mediaType = 'tv', filters = {}, options = {}) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const country = String(filters.watchRegion || getPreferredProviderCountryCode() || 'ES').trim().toUpperCase();
+    const page = Math.max(1, Math.min(20, Number(filters.page) || 1));
+    const params = {
+        page,
+        include_adult: false,
+        sort_by: filters.sortBy || 'popularity.desc',
+    };
+    if (filters.genreId) {
+        params.with_genres = String(filters.genreId);
+    }
+    if (Array.isArray(filters.providerIds) && filters.providerIds.length) {
+        params.with_watch_providers = filters.providerIds.join('|');
+        params.watch_region = country;
+        params.with_watch_monetization_types = 'flatrate';
+    }
+    if (filters.year) {
+        const yearNum = Number(filters.year);
+        if (Number.isFinite(yearNum) && yearNum >= 1900 && yearNum <= 2100) {
+            if (type === 'tv') {
+                params.first_air_date_year = yearNum;
+            } else {
+                params.primary_release_year = yearNum;
+            }
+        }
+    }
+    if (filters.minRating != null && Number(filters.minRating) > 0) {
+        params['vote_average.gte'] = Number(filters.minRating);
+        params['vote_count.gte'] = 40;
+    }
+
+    const cacheKey = `${type}:${JSON.stringify(params)}`;
+    const cached = getTimedCache(discoverCache, cacheKey, SESSION_TRENDING_TTL_MS);
+    if (cached) return cached;
+
+    try {
+        const response = await fetchTMDB(`/discover/${type}`, params, options);
+        const items = (response?.results || [])
+            .map(item => normalizeSearchResult({ ...item, media_type: type }))
+            .slice(0, Math.max(1, Math.min(20, Number(filters.limit) || 18)));
+        const payload = {
+            results: items,
+            total_results: Number(response?.total_results) || items.length,
+            page: Number(response?.page) || page,
+        };
+        setTimedCache(discoverCache, cacheKey, payload, 60);
+        return payload;
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            console.error('[TMDB] Error en discover:', error);
+        }
+        throw error;
+    }
+}
+
 /**
  * Cancela cualquier búsqueda pendiente o en curso en Explorar.
  */
@@ -1626,6 +1766,10 @@ window.TMDBService = {
     searchMovies,
     searchTV,
     getTrendingSuggestions,
+    getGenres,
+    getWatchProviderDirectory,
+    resolveSubscriptionProviderIds,
+    discoverMedia,
     getMovieDetails,
     getMovieFilterMeta,
     getTVDetails,
@@ -1656,6 +1800,10 @@ window.searchMulti = searchMulti;
 window.searchMovies = searchMovies;
 window.searchTV = searchTV;
 window.getTrendingSuggestions = getTrendingSuggestions;
+window.getGenres = getGenres;
+window.getWatchProviderDirectory = getWatchProviderDirectory;
+window.resolveSubscriptionProviderIds = resolveSubscriptionProviderIds;
+window.discoverMedia = discoverMedia;
 window.hasTmdbConfig = hasTmdbConfig;
 window.getMovieDetails = getMovieDetails;
 window.getMovieFilterMeta = getMovieFilterMeta;

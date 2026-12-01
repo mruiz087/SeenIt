@@ -67,6 +67,12 @@
 
         <div class="tvst-app-shell">
 
+        <div id="sync-status-banner" class="tvst-sync-banner hidden" role="status" aria-live="polite">
+            <span class="tvst-sync-banner-dot" aria-hidden="true"></span>
+            <span id="sync-status-banner-text" class="tvst-sync-banner-text"></span>
+            <button type="button" id="sync-status-banner-action" class="tvst-sync-banner-btn hidden" onclick="reconnectDriveFromBanner()">Reconectar</button>
+        </div>
+
         <main class="tvst-main">
 
             <!-- SERIES -->
@@ -123,6 +129,47 @@
                     <button type="button" id="explore-trending-tab-tv" class="tvst-subnav-tab is-active" onclick="switchExploreTrendingTab('tv')" data-i18n="nav.series">Series</button>
                     <button type="button" id="explore-trending-tab-movie" class="tvst-subnav-tab" onclick="switchExploreTrendingTab('movie')" data-i18n="nav.movies">Películas</button>
                 </nav>
+                <div id="explore-filters-bar" class="tvst-explore-filters" aria-label="Filtros de descubrimiento">
+                    <div class="tvst-explore-filters-header">
+                        <button type="button" id="explore-filters-toggle" class="tvst-explore-filters-toggle-btn" onclick="toggleExploreFilters()" aria-expanded="false" aria-controls="explore-filters-panel">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+                            <span id="explore-filters-toggle-label">Filtros</span>
+                            <svg class="tvst-explore-filters-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                        </button>
+                        <button type="button" id="explore-filter-reset" class="tvst-explore-filter-reset hidden" onclick="resetExploreFilters()">Limpiar</button>
+                    </div>
+                    <div id="explore-filters-panel" class="tvst-explore-filters-panel hidden">
+                        <div class="tvst-explore-filters-grid">
+                            <div class="tvst-explore-filter-field">
+                                <span class="tvst-explore-filter-label">Plataformas</span>
+                                <button type="button" id="explore-filter-subs" class="tvst-explore-filter-toggle" onclick="toggleExploreSubsFilter()" aria-pressed="false">Mis plataformas</button>
+                            </div>
+                            <label class="tvst-explore-filter-field">
+                                <span class="tvst-explore-filter-label">Género</span>
+                                <select id="explore-filter-genre" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Filtrar por género">
+                                    <option value="">Todos los géneros</option>
+                                </select>
+                            </label>
+                            <label class="tvst-explore-filter-field">
+                                <span class="tvst-explore-filter-label">Año</span>
+                                <select id="explore-filter-year" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Filtrar por año">
+                                    <option value="">Cualquier año</option>
+                                </select>
+                            </label>
+                            <label class="tvst-explore-filter-field">
+                                <span class="tvst-explore-filter-label">Nota mínima</span>
+                                <select id="explore-filter-rating" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Filtrar por nota mínima">
+                                    <option value="">Nota TMDB</option>
+                                    <option value="8.5">8.5+ ★</option>
+                                    <option value="8">8.0+ ★</option>
+                                    <option value="7.5">7.5+ ★</option>
+                                    <option value="7">7.0+ ★</option>
+                                    <option value="6">6.0+ ★</option>
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+                </div>
                 <div id="search-results" class="tvst-search-list">
                     <!-- filled by JS -->
                 </div>
@@ -734,6 +781,7 @@
                     <div class="tvst-hero-fade"></div>
                     <div class="tvst-hero-footer">
                         <div class="tvst-hero-text">
+                            <div id="modal-hero-tmdb-rating" class="tvst-hero-tmdb-rating hidden"></div>
                             <div class="tvst-hero-title-row">
                                 <h2 id="modal-title" class="tvst-hero-title">Título</h2>
                                 <div id="modal-hero-progress-label" class="tvst-hero-pct">0%</div>
@@ -856,13 +904,30 @@
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
                     </button>
                     <h2 id="list-modal-title" class="tvst-list-modal-title">Lista</h2>
-                    <div class="tvst-list-modal-actions">
+                    <div class="tvst-list-toolbar">
+                        <div class="tvst-profile-search-wrap tvst-list-search-wrap">
+                            <svg class="tvst-profile-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                            <input type="text" inputmode="search" id="list-search-input" class="tvst-profile-search" placeholder="Filtrar en esta lista…" oninput="onListSearchInput()" autocomplete="off">
+                        </div>
+                        <select id="list-status-filter" class="tvst-list-sort" onchange="onListStatusFilterChange()" aria-label="Filtrar estado en lista">
+                            <option value="all">Todos los estados</option>
+                            <option value="watching">Viendo</option>
+                            <option value="pending">Pendiente</option>
+                            <option value="completed">Completada / Vista</option>
+                            <option value="standby">En espera</option>
+                            <option value="dropped">Abandonada</option>
+                        </select>
                         <select id="list-sort-select" class="tvst-list-sort" onchange="onListSortChange()" aria-label="Ordenar lista">
                             <option value="added">Orden: añadido</option>
                             <option value="name-asc">Nombre A–Z</option>
                             <option value="name-desc">Nombre Z–A</option>
+                            <option value="tmdb">Nota TMDB</option>
+                            <option value="rating">Tu nota</option>
                             <option value="progress">Progreso</option>
+                            <option value="year">Año de estreno</option>
                         </select>
+                    </div>
+                    <div class="tvst-list-modal-actions">
                         <button type="button" class="tvst-list-action-btn" onclick="exportSelectedList()">Exportar JSON</button>
                         <button type="button" class="tvst-list-action-btn" id="list-cover-btn" onclick="toggleListCoverPickMode()">Cambiar portada</button>
                         <button type="button" class="tvst-list-action-btn" onclick="renameSelectedList()">Renombrar</button>
@@ -997,6 +1062,7 @@
 
     <div id="toast" class="tvst-toast hidden" role="status" aria-live="polite">
         <span id="toast-message">Mensaje</span>
+        <button type="button" id="toast-action" class="tvst-toast-action hidden" onclick="triggerToastAction()">Deshacer</button>
     </div>
 
     <div id="gamif-toast" class="tvst-gamif-toast hidden" role="status" aria-live="polite" onclick="onGamificationToastClick()">
@@ -1037,6 +1103,20 @@
             <div class="tvst-dialog-actions">
                 <button type="button" id="app-dialog-cancel" class="tvst-dialog-btn is-cancel">Cancelar</button>
                 <button type="button" id="app-dialog-confirm" class="tvst-dialog-btn is-confirm">Aceptar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de opciones al pulsar episodio ya visto -->
+    <div id="episode-rewatch-modal" class="tvst-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="episode-rewatch-title">
+        <div class="tvst-dialog-backdrop" onclick="resolveWatchedEpisodeModal('cancel')"></div>
+        <div class="tvst-dialog-card tvst-episode-rewatch-card">
+            <h2 id="episode-rewatch-title" class="tvst-dialog-title">Episodio ya visto</h2>
+            <p id="episode-rewatch-message" class="tvst-dialog-message"></p>
+            <div class="tvst-episode-rewatch-actions">
+                <button type="button" id="episode-rewatch-repeat-btn" class="tvst-dialog-btn is-confirm" onclick="resolveWatchedEpisodeModal('repeat')">Marcar visionado repetido</button>
+                <button type="button" id="episode-rewatch-unwatch-btn" class="tvst-dialog-btn is-danger-outline" onclick="resolveWatchedEpisodeModal('unwatch')">Desmarcar episodio</button>
+                <button type="button" id="episode-rewatch-cancel-btn" class="tvst-dialog-btn is-cancel" onclick="resolveWatchedEpisodeModal('cancel')">Cancelar</button>
             </div>
         </div>
     </div>

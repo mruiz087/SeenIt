@@ -71,6 +71,53 @@ describe('mergeMovieOrShow (LWW conflict resolution)', () => {
         expect(merged.estado).toBe('completed');
         expect(merged.coleccion?.id).toBe(10);
     });
+
+    it('preserves vote_count from loser and normalizes per-episode capitulos_visionados & movie watchHistory', () => {
+        const localShow = {
+            id_tmdb: 1396,
+            titulo: 'Breaking Bad',
+            estado: 'completed',
+            capitulos_vistos: ['S01E01', 'S01E02', 'S01E03'],
+            capitulos_visionados: {
+                S01E01: 3,
+                S01E02: 1, // por debajo de 2 se omite
+                S01E99: 4, // episodio no visto se descarta
+            },
+            updatedAt: '2026-05-10T10:00:00.000Z',
+        };
+        const remoteShow = {
+            id_tmdb: 1396,
+            titulo: 'Breaking Bad',
+            estado: 'completed',
+            vote_count: 14500,
+            capitulos_vistos: ['S01E01', 'S01E02', 'S01E03'],
+            updatedAt: '2026-05-01T10:00:00.000Z',
+        };
+
+        const mergedShow = mergeMovieOrShow(localShow, remoteShow, 'tv');
+        expect(mergedShow.vote_count).toBe(14500);
+        expect(mergedShow.capitulos_visionados).toEqual({ S01E01: 3 });
+        expect(mergedShow.capitulos_vistos).toHaveLength(3);
+
+        const localMovie = {
+            id_tmdb: 27205,
+            titulo: 'Inception',
+            estado: 'completed',
+            fecha_visto: '2026-05-11T20:00:00.000Z',
+            watchHistory: ['2024-01-10T20:00:00.000Z', '2026-05-11T20:00:00.000Z'],
+            updatedAt: '2026-05-11T20:00:00.000Z',
+        };
+        const remoteMovie = {
+            id_tmdb: 27205,
+            titulo: 'Inception',
+            vote_count: 35000,
+            updatedAt: '2026-05-01T10:00:00.000Z',
+        };
+        const mergedMovie = mergeMovieOrShow(localMovie, remoteMovie, 'movie');
+        expect(mergedMovie.vote_count).toBe(35000);
+        expect(mergedMovie.watchHistory).toEqual(['2024-01-10T20:00:00.000Z', '2026-05-11T20:00:00.000Z']);
+        expect(mergedMovie.rewatchCount).toBe(1);
+    });
 });
 
 describe('mergeLibraries (Drive sync & data-loss prevention)', () => {
