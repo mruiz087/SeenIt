@@ -512,6 +512,41 @@ test.describe('SeenIt smoke E2E flow', () => {
         await expect(page.locator('#drive-gate')).toBeHidden();
         await expect(page.locator('#content-series')).toBeVisible();
 
+        // Verificar que barra superior e inferior mantienen backdrop blur y opacidad consistente en dist/
+        const barStyles = await page.evaluate(() => {
+            const sub = document.querySelector('#content-series .tvst-subnav');
+            const bot = document.querySelector('.tvst-bottom-nav');
+            const read = (el) => {
+                if (!el) return null;
+                const cs = getComputedStyle(el);
+                return {
+                    bg: cs.backgroundColor,
+                    blur: cs.backdropFilter || cs.webkitBackdropFilter || '',
+                    transform: cs.transform,
+                };
+            };
+            return { sub: read(sub), bot: read(bot) };
+        });
+        expect(barStyles.sub?.blur).toContain('blur(');
+        expect(barStyles.bot?.blur).toContain('blur(');
+        expect(barStyles.sub?.bg).toContain('0.88');
+        expect(barStyles.bot?.bg).toContain('0.88');
+
+        // Verificar modales rediseñados de Importar y Exportar con iconos de plataformas
+        await page.evaluate(() => window.openUniversalImportModal());
+        await expect(page.locator('#universal-import-modal')).toBeVisible();
+        await expect(page.locator('#universal-import-modal .tvst-platform-card')).toHaveCount(7);
+        await expect(page.locator('#universal-import-modal .tvst-platform-icon svg')).toHaveCount(7);
+        await page.evaluate(() => window.closeUniversalImportModal());
+        await expect(page.locator('#universal-import-modal')).toBeHidden();
+
+        await page.evaluate(() => window.openUniversalExportModal());
+        await expect(page.locator('#universal-export-modal')).toBeVisible();
+        await expect(page.locator('#universal-export-modal .tvst-export-card')).toHaveCount(5);
+        await expect(page.locator('#universal-export-modal .tvst-platform-icon svg')).toHaveCount(5);
+        await page.evaluate(() => window.closeUniversalExportModal());
+        await expect(page.locator('#universal-export-modal')).toBeHidden();
+
         expect(failedRequests).toEqual([]);
         expect(pageErrors).toEqual([]);
     });

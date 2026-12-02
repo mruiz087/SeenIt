@@ -28,53 +28,102 @@ import {
     const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024;
     const IMPORT_TMDB_CONCURRENCY = 4;
 
+    const PLATFORM_VISUALS = {
+        seenit: {
+            brandClass: 'is-seenit',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="4" fill="#facc15" fill-opacity="0.16" stroke="#facc15" stroke-width="1.8"/><path d="M8.5 12.2l2.4 2.4 4.8-5.1" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        },
+        letterboxd: {
+            brandClass: 'is-letterboxd',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><circle cx="6.8" cy="12" r="3.9" fill="#ff8000"/><circle cx="12" cy="12" r="3.9" fill="#00e054" fill-opacity="0.92"/><circle cx="17.2" cy="12" r="3.9" fill="#40bcf4" fill-opacity="0.92"/></svg>',
+        },
+        trakt: {
+            brandClass: 'is-trakt',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9.2" stroke="#ed1c24" stroke-width="2"/><path d="M9.6 12.4l2.1 2.1 4.6-4.7" stroke="#ed1c24" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.5 15.8l3.2-3.2" stroke="#ff6b6b" stroke-width="1.6" stroke-linecap="round"/></svg>',
+        },
+        imdb: {
+            brandClass: 'is-imdb',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><rect x="2" y="5.5" width="20" height="13" rx="3.2" fill="#f5c518"/><text x="12" y="14.7" text-anchor="middle" fill="#09090b" font-size="8.2" font-weight="900" font-family="system-ui, -apple-system, sans-serif" letter-spacing="-0.4">IMDb</text></svg>',
+        },
+        tvtime: {
+            brandClass: 'is-tvtime',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4" fill="#ffd400"/><path d="M7.2 9.2h9.6M12 9.2v6.2" stroke="#0b0b0e" stroke-width="2.3" stroke-linecap="round"/></svg>',
+        },
+        seriesguide: {
+            brandClass: 'is-seriesguide',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><rect x="3.2" y="4.2" width="17.6" height="15.6" rx="3.5" fill="#2196f3" fill-opacity="0.18" stroke="#38bdf8" stroke-width="1.8"/><path d="M7.8 9.2h8.4M7.8 12.6h5.5M7.8 16h3.8" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/><circle cx="16.2" cy="15.3" r="1.6" fill="#38bdf8"/></svg>',
+        },
+        csv: {
+            brandClass: 'is-csv',
+            svg: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3.2" fill="#10b981" fill-opacity="0.16" stroke="#34d399" stroke-width="1.75"/><path d="M3.8 9.2h16.4M9.5 9.2v10.6M3.8 14.5h16.4" stroke="#34d399" stroke-width="1.6" stroke-linecap="round"/></svg>',
+        },
+    };
+
+    function getPlatformVisualMeta(sourceOrId) {
+        const key = String(sourceOrId || '').toLowerCase();
+        if (key === 'seenit') return PLATFORM_VISUALS.seenit;
+        if (key === 'letterboxd') return PLATFORM_VISUALS.letterboxd;
+        if (key.startsWith('trakt')) return PLATFORM_VISUALS.trakt;
+        if (key === 'imdb') return PLATFORM_VISUALS.imdb;
+        if (key.startsWith('tvtime')) return PLATFORM_VISUALS.tvtime;
+        if (key.startsWith('seriesguide')) return PLATFORM_VISUALS.seriesguide;
+        return PLATFORM_VISUALS.csv;
+    }
+
     const PLATFORM_DIRECTORY = [
         {
             id: 'seenit',
-            name: 'SeenIt (JSON)',
+            name: 'SeenIt',
+            format: 'JSON',
             importLabel: 'Automático',
             exportLabel: 'Copia completa',
             details: 'Películas, series, episodios, listas, selector, ajustes y logros',
         },
         {
             id: 'letterboxd',
-            name: 'Letterboxd (CSV)',
+            name: 'Letterboxd',
+            format: 'CSV',
             importLabel: 'Automático',
             exportLabel: 'Plantilla CSV cine',
             details: 'Películas, año, valoración 0.5–5.0, fecha vista, crítica y tmdbID',
         },
         {
             id: 'trakt',
-            name: 'Trakt.tv (JSON / CSV)',
+            name: 'Trakt.tv',
+            format: 'JSON / CSV',
             importLabel: 'Automático',
             exportLabel: 'Esquema Trakt JSON',
             details: 'Películas, series, episodios exactos, notas 1–10 e IDs TMDB/IMDb',
         },
         {
             id: 'imdb',
-            name: 'IMDb (CSV)',
+            name: 'IMDb',
+            format: 'CSV',
             importLabel: 'Automático',
             exportLabel: 'Vía CSV Universal',
             details: 'Películas y series por ID tt..., notas 1–10 y fecha de valoración',
         },
         {
             id: 'tvtime',
-            name: 'TV Time (CSV / JSON)',
+            name: 'TV Time',
+            format: 'CSV / JSON',
             importLabel: 'Automático',
             exportLabel: 'Vía CSV Universal',
             details: 'Series por tvdb_id, episodios exactos (S/E) y películas vistas',
         },
         {
             id: 'seriesguide',
-            name: 'SeriesGuide (.json)',
+            name: 'SeriesGuide',
+            format: 'JSON',
             importLabel: 'Automático',
             exportLabel: 'Series + Películas JSON',
-            details: 'Copia seriesguide-shows / seriesguide-movies JSON con episodios, notas e IDs TMDB',
+            details: 'Copia seriesguide-shows / seriesguide-movies con episodios e IDs TMDB',
         },
         {
             id: 'custom',
-            name: 'Simkl / Excel / Otros CSV o JSON',
-            importLabel: 'Mapeador de columnas',
+            name: 'Simkl / Excel / Otros',
+            format: 'CSV / JSON',
+            importLabel: 'Mapeador manual',
             exportLabel: 'CSV Universal',
             details: 'Cualquier tabla con columnas asignables manualmente',
         },
@@ -1357,26 +1406,33 @@ import {
                 <div class="tvst-import-step">
                     <label class="tvst-import-dropzone" id="univ-import-dropzone" for="univ-import-file">
                         <span class="tvst-import-drop-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
                         </span>
                         <strong class="tvst-import-drop-title">Selecciona o arrastra tu archivo (.csv o .json)</strong>
-                        <span class="tvst-import-drop-sub">Si tu copia viene en .zip (Trakt, TV Time o SeriesGuide), extrae el archivo .csv o .json interior antes de subirlo.</span>
+                        <span class="tvst-import-drop-sub">Si tu copia viene en .zip (Trakt, TV Time o SeriesGuide), extrae el archivo interior antes de subirlo.</span>
                         <input type="file" id="univ-import-file" accept=".csv,.json,text/csv,text/plain,application/json" class="tvst-sr-only-input" onchange="onUniversalFileInputChange(event)">
                     </label>
 
                     <div class="tvst-import-compat-box">
-                        <h3 class="tvst-import-subhead">Elige tu servicio de origen o formato</h3>
-                        <ul class="tvst-compat-list is-compact">
-                            ${PLATFORM_DIRECTORY.map(p => `
-                                <li class="tvst-compat-row tvst-compat-interactive" onclick="triggerUniversalFileInput()" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();triggerUniversalFileInput();}">
-                                    <div class="tvst-compat-main">
-                                        <span class="tvst-compat-name">${esc(p.name)}</span>
-                                        <span class="tvst-compat-meta">${esc(p.importLabel)} · ${esc(p.details)}</span>
-                                    </div>
-                                    <span class="tvst-compat-action-tag">Elegir archivo</span>
-                                </li>
-                            `).join('')}
-                        </ul>
+                        <h3 class="tvst-import-subhead">Servicios y formatos compatibles</h3>
+                        <div class="tvst-platform-grid">
+                            ${PLATFORM_DIRECTORY.map(p => {
+                                const vis = getPlatformVisualMeta(p.id);
+                                return `
+                                    <button type="button" class="tvst-platform-card" onclick="triggerUniversalFileInput()">
+                                        <span class="tvst-platform-icon ${vis.brandClass}" aria-hidden="true">${vis.svg}</span>
+                                        <span class="tvst-platform-copy">
+                                            <span class="tvst-platform-top">
+                                                <strong class="tvst-platform-name">${esc(p.name)}</strong>
+                                                <span class="tvst-platform-kicker">${esc(p.format)} · ${esc(p.importLabel)}</span>
+                                            </span>
+                                            <span class="tvst-platform-desc">${esc(p.details)}</span>
+                                        </span>
+                                        <svg class="tvst-platform-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                                    </button>
+                                `;
+                            }).join('')}
+                        </div>
                     </div>
                 </div>
             `;
@@ -1386,6 +1442,7 @@ import {
 
         if (migrationState.step === 'preview') {
             const sourceName = SOURCE_LABELS[migrationState.sourceId] || 'Archivo detectado';
+            const detectedVisual = getPlatformVisualMeta(migrationState.sourceId);
             if (migrationState.sourceId === 'seenit' && migrationState.seenitPayload) {
                 const d = migrationState.seenitPayload;
                 const mCount = Array.isArray(d.movies) ? d.movies.length : 0;
@@ -1393,10 +1450,13 @@ import {
                 const lCount = Array.isArray(d.lists) ? d.lists.length : 0;
                 body.innerHTML = `
                     <div class="tvst-import-step">
-                        <div class="tvst-import-detected">
-                            <span class="tvst-import-kicker">Origen detectado</span>
-                            <strong class="tvst-import-source">${esc(sourceName)}</strong>
-                            <p class="tvst-import-meta-line">${esc(migrationState.fileName)} · ${mCount} películas · ${sCount} series · ${lCount} listas</p>
+                        <div class="tvst-import-detected has-icon">
+                            <span class="tvst-platform-icon ${detectedVisual.brandClass}" aria-hidden="true">${detectedVisual.svg}</span>
+                            <div class="tvst-import-detected-copy">
+                                <span class="tvst-import-kicker">Origen detectado</span>
+                                <strong class="tvst-import-source">${esc(sourceName)}</strong>
+                                <p class="tvst-import-meta-line">${esc(migrationState.fileName)} · ${mCount} películas · ${sCount} series · ${lCount} listas</p>
+                            </div>
                         </div>
 
                         <div class="tvst-import-mode-group">
@@ -1439,10 +1499,13 @@ import {
 
             body.innerHTML = `
                 <div class="tvst-import-step">
-                    <div class="tvst-import-detected">
-                        <span class="tvst-import-kicker">Origen detectado</span>
-                        <strong class="tvst-import-source">${esc(sourceName)}</strong>
-                        <p class="tvst-import-meta-line">${esc(migrationState.fileName)} · ${totalRecords} títulos únicos (${movieRecords} pelis · ${tvRecords} series${epRecords ? ` · ${epRecords} episodios` : ''})</p>
+                    <div class="tvst-import-detected has-icon">
+                        <span class="tvst-platform-icon ${detectedVisual.brandClass}" aria-hidden="true">${detectedVisual.svg}</span>
+                        <div class="tvst-import-detected-copy">
+                            <span class="tvst-import-kicker">Origen detectado</span>
+                            <strong class="tvst-import-source">${esc(sourceName)}</strong>
+                            <p class="tvst-import-meta-line">${esc(migrationState.fileName)} · ${totalRecords} títulos únicos (${movieRecords} pelis · ${tvRecords} series${epRecords ? ` · ${epRecords} episodios` : ''})</p>
+                        </div>
                     </div>
 
                     ${needsMapper ? `
@@ -1724,47 +1787,47 @@ import {
     const EXPORT_TARGETS = [
         {
             id: 'seenit',
-            name: 'SeenIt (.json)',
-            kicker: 'Copia completa de seguridad',
-            badge: 'Recomendada',
-            icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>',
-            desc: 'Respaldo total de películas, series, episodios vistos con fechas exactas, notas 1–10, reseñas privadas, listas temáticas, selector y logros. Ideal para restaurar en otro dispositivo o archivar tus datos.',
+            name: 'SeenIt',
+            format: 'JSON',
+            kicker: 'Copia completa · Recomendada',
+            featured: true,
+            desc: 'Respaldo total de películas, series, episodios vistos con fechas exactas, notas 1–10, reseñas privadas, listas temáticas, selector y logros.',
             btnText: 'Descargar copia SeenIt (.json)',
         },
         {
             id: 'universal_csv',
-            name: 'CSV Universal (.csv)',
-            kicker: 'Hojas de cálculo y Simkl',
-            badge: 'Excel / Sheets',
-            icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>',
-            desc: 'Tabla estándar con columnas de título, tipo (película/serie), año, ID de TMDB, estado (vista/pendiente), puntuación, fechas y lista de episodios vistos. Compatible con Microsoft Excel, Google Sheets y Simkl.',
+            name: 'CSV Universal',
+            format: 'CSV',
+            kicker: 'Excel · Google Sheets · Simkl',
+            featured: false,
+            desc: 'Tabla estándar con título, tipo, año, ID de TMDB, estado, puntuación, fechas y episodios vistos.',
             btnText: 'Descargar CSV Universal (.csv)',
         },
         {
             id: 'letterboxd',
-            name: 'Letterboxd (.csv)',
+            name: 'Letterboxd',
+            format: 'CSV',
             kicker: 'Plantilla de cine',
-            badge: 'Letterboxd',
-            icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>',
-            desc: 'Formato específico para Letterboxd. Exporta tus películas vistas con valoración de 0.5 a 5.0 estrellas, fecha de visionado y críticas, o bien tu lista de pendientes (Watchlist) lista para importar en su web.',
+            featured: false,
+            desc: 'Exporta tus películas vistas con valoración 0.5–5.0 estrellas, fecha y críticas, o tu lista de pendientes.',
             btnText: 'Exportar para Letterboxd (.csv)',
         },
         {
             id: 'trakt',
-            name: 'Trakt.tv (.json)',
+            name: 'Trakt.tv',
+            format: 'JSON',
             kicker: 'Esquema estructurado Trakt',
-            badge: 'Trakt',
-            icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M14.31 8l5.74 9.94M9.69 8h11.48M7.38 12l5.74-9.94M9.69 16L3.95 6.06M14.31 16H2.83M16.62 12l-5.74 9.94"/></svg>',
-            desc: 'Estructura JSON con series y películas desglosadas por temporadas y episodios individuales vistos con marcas de tiempo, notas y enlaces directos con TMDB.',
+            featured: false,
+            desc: 'JSON con series y películas desglosadas por temporadas, episodios vistos con fechas, notas y enlaces TMDB.',
             btnText: 'Descargar Trakt JSON (.json)',
         },
         {
             id: 'seriesguide',
-            name: 'SeriesGuide (.json)',
-            kicker: 'Backup oficial de SeriesGuide',
-            badge: 'Series + Pelis',
-            icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8"/><path d="M8 13h5"/><path d="M8 17h3"/></svg>',
-            desc: 'Genera los dos archivos JSON nativos de SeriesGuide (series con temporadas y capítulos marcados, y películas vistas o en watchlist) listos para restaurar en SeriesGuide o reimportar en SeenIt.',
+            name: 'SeriesGuide',
+            format: 'JSON',
+            kicker: 'Series + Películas',
+            featured: false,
+            desc: 'Genera los dos archivos JSON nativos de SeriesGuide listos para restaurar en la app o reimportar en SeenIt.',
             btnText: 'Exportar para SeriesGuide (.json)',
         },
     ];
@@ -1772,26 +1835,29 @@ import {
     function renderUniversalExportModalBody() {
         const body = document.getElementById('universal-export-modal-body');
         if (!body) return;
+        const downloadIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18.5v.5a2 2 0 002 2h12a2 2 0 002-2v-.5"/></svg>';
         body.innerHTML = `
             <div class="tvst-export-cards-grid">
-                ${EXPORT_TARGETS.map(item => `
-                    <div class="tvst-export-card">
-                        <div class="tvst-export-card-head">
-                            <div class="tvst-export-card-title-wrap">
-                                <span class="tvst-export-card-icon" aria-hidden="true">${item.icon}</span>
-                                <div class="tvst-export-card-titles">
-                                    <span class="tvst-export-card-kicker">${esc(item.kicker)}</span>
-                                    <strong class="tvst-export-card-name">${esc(item.name)}</strong>
+                ${EXPORT_TARGETS.map(item => {
+                    const vis = getPlatformVisualMeta(item.id);
+                    return `
+                        <div class="tvst-export-card${item.featured ? ' is-featured' : ''}">
+                            <div class="tvst-export-card-head">
+                                <div class="tvst-export-card-title-wrap">
+                                    <span class="tvst-platform-icon ${vis.brandClass}" aria-hidden="true">${vis.svg}</span>
+                                    <div class="tvst-export-card-titles">
+                                        <span class="tvst-export-card-kicker">${esc(item.format)} · ${esc(item.kicker)}</span>
+                                        <strong class="tvst-export-card-name">${esc(item.name)}</strong>
+                                    </div>
                                 </div>
                             </div>
-                            <span class="tvst-export-card-badge">${esc(item.badge)}</span>
+                            <p class="tvst-export-card-desc">${esc(item.desc)}</p>
+                            <div class="tvst-export-card-actions">
+                                <button type="button" class="tvst-settings-btn ${item.featured ? 'is-primary' : 'tvst-export-btn-outline'}" onclick="triggerExportFromModal('${item.id}')">${downloadIcon}<span>${esc(item.btnText)}</span></button>
+                            </div>
                         </div>
-                        <p class="tvst-export-card-desc">${esc(item.desc)}</p>
-                        <div class="tvst-export-card-actions">
-                            <button type="button" class="tvst-settings-btn is-primary" onclick="triggerExportFromModal('${item.id}')">${esc(item.btnText)}</button>
-                        </div>
-                    </div>
-                `).join('')}
+                    `;
+                }).join('')}
             </div>
         `;
     }

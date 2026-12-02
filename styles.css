@@ -7,7 +7,7 @@
     --tvst-surface: #101014;
     --tvst-surface-elevated: #16161c;
     --tvst-surface-hover: #1c1c24;
-    --tvst-glass: rgba(10, 10, 14, 0.82);
+    --tvst-glass: rgba(10, 10, 14, 0.88);
     --tvst-border: rgba(255, 255, 255, 0.08);
     --tvst-border-strong: rgba(255, 255, 255, 0.15);
     --tvst-text: #f4f4f5;
@@ -158,13 +158,22 @@ textarea:focus-visible {
     display: flex;
     align-items: stretch;
     border-bottom: 1px solid var(--tvst-border);
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
     position: sticky;
     top: 0;
     z-index: 50;
     width: 100%;
+    transform: translate3d(0, 0, 0);
+    will-change: backdrop-filter;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root {
+        --tvst-glass: rgba(10, 10, 14, 0.96);
+    }
 }
 
 .tvst-subnav-tab,
@@ -843,9 +852,12 @@ textarea:focus-visible {
     z-index: 50;
     width: 100%;
     max-width: 100%;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    transform: translate3d(0, 0, 0);
+    will-change: backdrop-filter;
     padding-top: 0.9rem;
     padding-bottom: 0.85rem;
     border-bottom: 1px solid var(--tvst-border);
@@ -976,10 +988,24 @@ textarea:focus-visible {
     justify-content: space-around;
     align-items: stretch;
     margin: 0 auto;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(18px) saturate(150%);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    transform: translate3d(0, 0, 0);
+    will-change: backdrop-filter;
     border-top: 1px solid var(--tvst-border);
+}
+
+.tvst-bottom-nav::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: var(--tvst-safe-bottom);
+    background: var(--tvst-glass);
+    pointer-events: none;
 }
 
 @media (min-width: 768px) {
@@ -987,7 +1013,7 @@ textarea:focus-visible {
         max-width: 56rem;
         left: 50%;
         right: auto;
-        transform: translateX(-50%);
+        transform: translate3d(-50%, 0, 0);
         border-left: 1px solid rgba(255, 255, 255, 0.055);
         border-right: 1px solid rgba(255, 255, 255, 0.055);
     }
@@ -2411,9 +2437,11 @@ textarea:focus-visible {
     display: flex;
     flex-direction: column;
     border-bottom: 1px solid var(--tvst-border);
-    background: var(--tvst-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(18px) saturate(150%);
+    transform: translate3d(0, 0, 0);
     position: sticky;
     top: calc(var(--tvst-subnav-h) - 1px);
     z-index: 40;
@@ -4137,9 +4165,11 @@ textarea:focus-visible {
     min-height: 2.95rem;
     padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--tvst-border);
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    transform: translate3d(0, 0, 0);
 }
 
 @media (min-width: 768px) {
@@ -4856,9 +4886,11 @@ details.tvst-doc-accordion[open] .tvst-doc-accordion-icon {
     top: 0;
     z-index: 30;
     padding: 0.95rem 1.25rem 0.8rem 3.75rem;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background-color: var(--tvst-glass);
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    transform: translate3d(0, 0, 0);
     border-bottom: 1px solid var(--tvst-border);
 }
 
@@ -8759,14 +8791,16 @@ html[data-poster-style="archive_gold"] :is(
     color: var(--tvst-muted);
 }
 
-/* Modal Exportador Universal */
+/* Modal Exportador e Importador Universal */
 
-.tvst-export-sheet {
-    max-width: 38rem;
+.tvst-export-sheet,
+.tvst-import-sheet {
+    max-width: 40rem;
 }
 
-.tvst-export-body {
-    padding: 1rem 1.15rem 1.35rem;
+.tvst-export-body,
+.tvst-import-body {
+    padding: 1.05rem 1.15rem 1.5rem;
     max-height: 78vh;
     overflow-y: auto;
 }
@@ -8774,128 +8808,180 @@ html[data-poster-style="archive_gold"] :is(
 .tvst-export-header-copy {
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
+    gap: 0.14rem;
+}
+
+.tvst-export-header-copy .tvst-list-modal-title {
+    margin: 0.1rem 0 0;
 }
 
 .tvst-export-header-sub {
     margin: 0;
-    font-size: 0.76rem;
+    font-size: 0.78rem;
     color: var(--tvst-muted);
 }
 
-.tvst-export-cards-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-.tvst-export-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.9rem 1.05rem;
+.tvst-platform-icon {
+    width: 2.75rem;
+    height: 2.75rem;
     border-radius: 0.75rem;
     border: 1px solid var(--tvst-border);
-    background: var(--tvst-surface-elevated);
-    transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.tvst-export-card:hover {
-    border-color: rgba(255, 255, 255, 0.22);
-}
-
-.tvst-export-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-}
-
-.tvst-export-card-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    min-width: 0;
-}
-
-.tvst-export-card-icon {
-    width: 2.15rem;
-    height: 2.15rem;
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--tvst-accent);
+    background: rgba(255, 255, 255, 0.04);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
 }
 
+.tvst-platform-icon.is-seenit {
+    background: rgba(250, 204, 21, 0.1);
+    border-color: rgba(250, 204, 21, 0.28);
+}
+
+.tvst-platform-icon.is-letterboxd {
+    background: rgba(20, 24, 28, 0.95);
+    border-color: rgba(64, 188, 244, 0.25);
+}
+
+.tvst-platform-icon.is-trakt {
+    background: rgba(237, 28, 36, 0.11);
+    border-color: rgba(237, 28, 36, 0.28);
+}
+
+.tvst-platform-icon.is-imdb {
+    background: rgba(245, 197, 24, 0.11);
+    border-color: rgba(245, 197, 24, 0.28);
+}
+
+.tvst-platform-icon.is-tvtime {
+    background: rgba(255, 212, 0, 0.11);
+    border-color: rgba(255, 212, 0, 0.28);
+}
+
+.tvst-platform-icon.is-seriesguide {
+    background: rgba(33, 150, 243, 0.11);
+    border-color: rgba(56, 189, 248, 0.28);
+}
+
+.tvst-platform-icon.is-csv {
+    background: rgba(16, 185, 129, 0.11);
+    border-color: rgba(52, 211, 153, 0.28);
+}
+
+.tvst-export-cards-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.78rem;
+}
+
+.tvst-export-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.58rem;
+    padding: 1rem 1.05rem;
+    border-radius: 0.85rem;
+    border: 1px solid var(--tvst-border);
+    background: var(--tvst-surface-elevated);
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.tvst-export-card:hover {
+    border-color: var(--tvst-border-strong);
+    background: var(--tvst-surface-hover);
+}
+
+.tvst-export-card.is-featured {
+    border-color: rgba(250, 204, 21, 0.34);
+    background:
+        radial-gradient(ellipse 90% 100% at 0% 0%, rgba(250, 204, 21, 0.075), transparent 65%),
+        var(--tvst-surface-elevated);
+}
+
+.tvst-export-card.is-featured:hover {
+    border-color: rgba(250, 204, 21, 0.55);
+}
+
+.tvst-export-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+
+.tvst-export-card-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
 .tvst-export-card-titles {
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
+    gap: 0.12rem;
     min-width: 0;
 }
 
 .tvst-export-card-kicker {
-    font-size: 0.65rem;
-    font-weight: 800;
-    letter-spacing: 0.06em;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
+    color: var(--tvst-muted);
+}
+
+.tvst-export-card.is-featured .tvst-export-card-kicker {
     color: var(--tvst-accent);
 }
 
 .tvst-export-card-name {
-    font-size: 0.92rem;
+    font-size: 0.98rem;
     font-weight: 800;
     color: var(--tvst-text);
-}
-
-.tvst-export-card-badge {
-    font-size: 0.68rem;
-    font-weight: 700;
-    padding: 0.2rem 0.5rem;
-    border-radius: 0.4rem;
-    border: 1px solid var(--tvst-border);
-    background: rgba(255, 255, 255, 0.03);
-    color: var(--tvst-muted);
+    letter-spacing: -0.01em;
 }
 
 .tvst-export-card-desc {
     margin: 0;
-    font-size: 0.76rem;
-    line-height: 1.42;
+    font-size: 0.78rem;
+    line-height: 1.46;
     color: var(--tvst-muted);
 }
 
 .tvst-export-card-actions {
     display: flex;
     justify-content: flex-end;
-    margin-top: 0.35rem;
+    margin-top: 0.25rem;
 }
 
 .tvst-export-card-actions .tvst-settings-btn {
-    min-height: 40px;
-    padding: 0.45rem 0.95rem;
-    font-size: 0.8rem;
+    min-height: 44px;
+    padding: 0.5rem 1rem;
+    font-size: 0.82rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+}
+
+.tvst-export-btn-outline {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--tvst-border-strong);
+    color: var(--tvst-text);
+}
+
+.tvst-export-btn-outline:hover {
+    border-color: var(--tvst-accent);
+    background: var(--tvst-accent-soft);
+    color: var(--tvst-accent);
 }
 
 /* Modal Importador Universal */
 
-.tvst-import-sheet {
-    max-width: 38rem;
-}
-
-.tvst-import-body {
-    padding: 1rem 1.15rem 1.35rem;
-    max-height: 78vh;
-    overflow-y: auto;
-}
-
 .tvst-import-step {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 1.05rem;
 }
 
 .tvst-sr-only-input {
@@ -8919,14 +9005,16 @@ html[data-poster-style="archive_gold"] :is(
     align-items: center;
     justify-content: center;
     gap: 0.45rem;
-    min-height: 9.5rem;
-    padding: 1.25rem 1rem;
-    border-radius: 0.85rem;
+    min-height: 9rem;
+    padding: 1.25rem 1.05rem;
+    border-radius: 0.9rem;
     border: 1.5px dashed var(--tvst-border-strong);
-    background: rgba(255, 255, 255, 0.025);
+    background:
+        radial-gradient(ellipse 75% 75% at 50% 0%, rgba(250, 204, 21, 0.055), transparent 72%),
+        var(--tvst-surface-elevated);
     text-align: center;
     cursor: pointer;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
+    transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s ease;
 }
 
 .tvst-import-dropzone:hover,
@@ -8936,10 +9024,11 @@ html[data-poster-style="archive_gold"] :is(
 }
 
 .tvst-import-drop-icon {
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.05);
+    width: 2.85rem;
+    height: 2.85rem;
+    border-radius: 0.85rem;
+    border: 1px solid rgba(250, 204, 21, 0.25);
+    background: rgba(250, 204, 21, 0.1);
     color: var(--tvst-accent);
     display: inline-flex;
     align-items: center;
@@ -8947,22 +9036,108 @@ html[data-poster-style="archive_gold"] :is(
 }
 
 .tvst-import-drop-title {
-    font-size: 0.9rem;
-    font-weight: 700;
+    font-size: 0.92rem;
+    font-weight: 800;
     color: var(--tvst-text);
 }
 
 .tvst-import-drop-sub {
-    max-width: 26rem;
+    max-width: 27rem;
     font-size: 0.75rem;
-    line-height: 1.4;
+    line-height: 1.42;
     color: var(--tvst-muted);
 }
 
 .tvst-import-compat-box {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.6rem;
+}
+
+.tvst-platform-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.58rem;
+}
+
+@media (min-width: 580px) {
+    .tvst-platform-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.tvst-platform-card {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 4.75rem;
+    padding: 0.78rem 0.85rem;
+    border-radius: 0.85rem;
+    border: 1px solid var(--tvst-border);
+    background: var(--tvst-surface-elevated);
+    color: var(--tvst-text);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.14s ease;
+}
+
+.tvst-platform-card:hover {
+    border-color: rgba(250, 204, 21, 0.42);
+    background: var(--tvst-surface-hover);
+}
+
+.tvst-platform-card:active {
+    transform: scale(0.99);
+}
+
+.tvst-platform-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+}
+
+.tvst-platform-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.38rem;
+}
+
+.tvst-platform-name {
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: var(--tvst-text);
+}
+
+.tvst-platform-kicker {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--tvst-accent);
+    letter-spacing: 0.02em;
+}
+
+.tvst-platform-desc {
+    font-size: 0.73rem;
+    line-height: 1.35;
+    color: var(--tvst-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.tvst-platform-chevron {
+    color: var(--tvst-subtle);
+    flex-shrink: 0;
+    transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.tvst-platform-card:hover .tvst-platform-chevron {
+    color: var(--tvst-accent);
+    transform: translateX(2px);
 }
 
 .tvst-import-detected,
@@ -8971,9 +9146,22 @@ html[data-poster-style="archive_gold"] :is(
     flex-direction: column;
     gap: 0.35rem;
     padding: 0.85rem 0.95rem;
-    border-radius: 0.75rem;
+    border-radius: 0.85rem;
     border: 1px solid var(--tvst-border);
     background: var(--tvst-surface-elevated);
+}
+
+.tvst-import-detected.has-icon {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.82rem;
+}
+
+.tvst-import-detected-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
 }
 
 .tvst-import-kicker {
