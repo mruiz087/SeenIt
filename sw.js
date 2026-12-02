@@ -37,7 +37,19 @@ const NETWORK_ONLY_FILES = new Set([
 ]);
 
 function normalizePathname(pathname) {
-    return pathname.replace(/^\//, '').replace(/\/$/, '') || '';
+    let scopePath = '/';
+    try {
+        const rawScope = self.registration?.scope || '/';
+        scopePath = new URL(rawScope, self.location.origin).pathname;
+        if (!scopePath.endsWith('/')) scopePath += '/';
+    } catch (_) {
+        scopePath = '/';
+    }
+    let rel = pathname;
+    if (scopePath !== '/' && rel.startsWith(scopePath)) {
+        rel = rel.slice(scopePath.length);
+    }
+    return rel.replace(/^\//, '').replace(/\/$/, '') || '';
 }
 
 function isHtmlShellPath(pathname) {

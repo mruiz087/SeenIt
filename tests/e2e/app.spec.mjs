@@ -460,4 +460,59 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('boots built dist/ bundle cleanly on a GitHub Pages subpath (/SeenIt/) with static config.js', async ({ page, context }) => {
+        const fs = await import('node:fs');
+        const path = await import('node:path');
+        const distDir = path.resolve(process.cwd(), 'dist');
+
+        const pageErrors = [];
+        const failedRequests = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+        page.on('requestfailed', (req) => failedRequests.push(req.url()));
+
+        const mimeMap = {
+            '.html': 'text/html; charset=utf-8',
+            '.js': 'application/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.svg': 'image/svg+xml',
+            '.png': 'image/png',
+        };
+
+        await context.route('http://127.0.0.1:3100/SeenIt/**', async (route) => {
+            const reqUrl = new URL(route.request().url());
+            let rel = reqUrl.pathname.replace(/^\/SeenIt\/?/, '');
+            if (!rel || rel.endsWith('/')) rel = 'index.html';
+
+            if (rel === 'config.js') {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/javascript; charset=utf-8',
+                    body: 'const CONFIG_TMDB_API_KEY = "ghpages_test_key";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\nconst CONFIG_GOOGLE_API_KEY = "";\n',
+                });
+            }
+
+            const targetPath = path.join(distDir, rel);
+            if (!fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+                return route.fulfill({ status: 404, body: `Not found: ${rel}` });
+            }
+            const ext = path.extname(targetPath);
+            return route.fulfill({
+                status: 200,
+                contentType: mimeMap[ext] || 'application/octet-stream',
+                body: fs.readFileSync(targetPath),
+            });
+        });
+
+        await page.goto('/SeenIt/');
+        await expect(page.locator('#drive-gate')).toBeVisible();
+        await expect(page.locator('.tvst-drive-gate-title')).toHaveText('SeenIt');
+        await page.locator('#btn-drive-gate-local').click();
+        await expect(page.locator('#drive-gate')).toBeHidden();
+        await expect(page.locator('#content-series')).toBeVisible();
+
+        expect(failedRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
 });
