@@ -14622,7 +14622,7 @@ async function renderWrappedCardCanvas(options, data) {
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
     ctx.font = `800 26px ${fontMono}`;
-    ctx.fillText('seenit.app', W - padX, H - 96);
+    ctx.fillText('seenit', W - padX, H - 96);
     ctx.textAlign = 'left';
 
     return canvas;
