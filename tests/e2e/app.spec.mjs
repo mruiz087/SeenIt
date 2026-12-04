@@ -277,7 +277,24 @@ test.describe('SeenIt smoke E2E flow', () => {
                 return route.fulfill({
                     status: 200,
                     contentType: 'application/json',
-                    body: JSON.stringify({ genres: [{ id: 18, name: 'Drama' }, { id: 35, name: 'Comedia' }] }),
+                    body: JSON.stringify({
+                        genres: [
+                            { id: 18, name: 'Drama' },
+                            { id: 10759, name: 'Action & Adventure' },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/watch/providers/tv')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { provider_id: 8, provider_name: 'Netflix' },
+                            { provider_id: 337, provider_name: 'Disney Plus' },
+                        ],
+                    }),
                 });
             }
             if (url.includes('/discover/tv')) {
@@ -431,7 +448,7 @@ test.describe('SeenIt smoke E2E flow', () => {
         await context.setOffline(false);
         await expect(page.locator('#sync-status-banner')).toBeHidden();
 
-        // 4. Explorar con filtros colapsados por defecto y todos visibles al desplegar
+        // 4. Explorar con filtros colapsados por defecto y todos visibles al desplegar (incluyendo plataforma, ordenación y géneros en castellano)
         await page.locator('.tvst-bottom-nav-btn[data-tab="explore"]').click();
         await expect(page.locator('#explore-filters-bar')).toBeVisible();
         await expect(page.locator('#explore-filters-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -439,10 +456,15 @@ test.describe('SeenIt smoke E2E flow', () => {
         await page.locator('#explore-filters-toggle').click();
         await expect(page.locator('#explore-filters-toggle')).toHaveAttribute('aria-expanded', 'true');
         await expect(page.locator('#explore-filters-panel')).toBeVisible();
-        await expect(page.locator('#explore-filter-subs')).toBeVisible();
+        await expect(page.locator('#explore-filter-platform')).toBeVisible();
         await expect(page.locator('#explore-filter-genre')).toBeVisible();
         await expect(page.locator('#explore-filter-year')).toBeVisible();
         await expect(page.locator('#explore-filter-rating')).toBeVisible();
+        await expect(page.locator('#explore-filter-sort')).toBeVisible();
+        await expect(page.locator('#explore-filter-genre option[value="10759"]')).toHaveText('Acción y Aventura');
+        await expect(page.locator('#explore-filter-platform option[value="8"]')).toHaveText('Netflix');
+        await page.locator('#explore-filter-sort').selectOption('rating');
+        await expect(page.locator('#search-results')).toContainText('Drama Descubierta');
         await page.locator('#explore-filter-genre').selectOption('18');
         await expect(page.locator('#search-results')).toContainText('Drama Descubierta');
         await page.locator('#explore-filter-reset').click();
@@ -548,6 +570,303 @@ test.describe('SeenIt smoke E2E flow', () => {
         await expect(page.locator('#universal-export-modal')).toBeHidden();
 
         expect(failedRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('renders 40-card incremental batches, traps modal focus across nested layers, and shows Explore/Detail skeletons', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/trending/tv/day')) {
+                await new Promise((r) => setTimeout(r, 220));
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { id: 901, name: 'Trending Esqueleto', first_air_date: '2025-02-10', vote_average: 8.5, vote_count: 500, overview: 'Resumen.' },
+                            { id: 902, name: 'Segunda Tendencia', first_air_date: '2025-01-12', vote_average: 7.9, vote_count: 210 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/901/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [
+                            { episode_number: 1, name: 'Capítulo Uno', air_date: '2025-02-10', vote_average: 8.2, vote_count: 80 },
+                            { episode_number: 2, name: 'Capítulo Dos', air_date: '2025-02-17', vote_average: 8.9, vote_count: 95 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/901')) {
+                await new Promise((r) => setTimeout(r, 220));
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 901,
+                        name: 'Trending Esqueleto',
+                        status: 'Returning Series',
+                        first_air_date: '2025-02-10',
+                        number_of_seasons: 1,
+                        vote_average: 8.5,
+                        vote_count: 500,
+                        overview: 'Descripción completa desde TMDB.',
+                        genres: [{ id: 18, name: 'Drama' }],
+                        seasons: [{ season_number: 1, episode_count: 2, air_date: '2025-02-10' }],
+                        credits: { cast: [{ id: 55, name: 'Actor Demo', character: 'Protagonista' }] },
+                        'watch/providers': {
+                            results: {
+                                ES: {
+                                    flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
+                                    rent: [
+                                        { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' },
+                                        { provider_id: 3, provider_name: 'Google Play Movies', logo_path: '/gp.png' },
+                                    ],
+                                    buy: [
+                                        { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' },
+                                        { provider_id: 10, provider_name: 'Amazon Video', logo_path: '/amz.png' },
+                                    ],
+                                },
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/1001/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [
+                            { episode_number: 1, name: 'Piloto Foco', air_date: '2024-01-01', vote_average: 8.1, vote_count: 50 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/1001')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 1001,
+                        name: 'Serie 001',
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        vote_average: 8.1,
+                        vote_count: 120,
+                        overview: 'Serie de prueba para foco.',
+                        genres: [{ id: 18, name: 'Drama' }],
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2024-01-01' }],
+                        credits: { cast: [{ id: 77, name: 'Actriz Demo', character: 'Papel' }] },
+                        recommendations: { results: [] },
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            const movies = Array.from({ length: 95 }, (_, idx) => ({
+                id_tmdb: 2000 + idx,
+                tipo: 'movie',
+                titulo: `Película Batch ${String(idx + 1).padStart(3, '0')}`,
+                estado: 'pending',
+                fecha_estreno: '2022-05-01',
+                vote_average: 7.4,
+                updatedAt: '2026-05-01T10:00:00.000Z',
+            }));
+            const shows = Array.from({ length: 55 }, (_, idx) => ({
+                id_tmdb: 1001 + idx,
+                tipo: 'tv',
+                titulo: `Serie ${String(idx + 1).padStart(3, '0')}`,
+                estado: 'watching',
+                capitulos_vistos: [],
+                capitulos_saltados: [],
+                temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                episodios_emitidos: 1,
+                episodios_vistos_count: 0,
+                episode_run_time: 45,
+                overview: 'Ya cacheada.',
+                credits: { cast: [{ id: 77, name: 'Actriz Demo', character: 'Papel' }] },
+                recommendations: [{ id_tmdb: 3001, tipo: 'tv', titulo: 'Rec Demo' }],
+                backdrop: '/icons/icon.svg',
+                paises: ['ES'],
+                updatedAt: '2026-05-01T10:00:00.000Z',
+            }));
+            localStorage.setItem('seenit_data', JSON.stringify({
+                movies,
+                shows,
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-05-01T10:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+        await expect(page.locator('#content-series')).toBeVisible();
+
+        // 1. Películas Pendientes con 95 elementos debe iniciar en 40 tarjetas y cargar más al hacer scroll
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(40);
+        await expect(page.locator('#movies-pending-list-container .tvst-incremental-sentinel')).toHaveCount(1);
+
+        await page.evaluate(() => {
+            const main = document.querySelector('.tvst-main');
+            if (main) main.scrollTop = main.scrollHeight;
+        });
+        await expect.poll(
+            () => page.locator('#movies-pending-list-container .tvst-poster-cell').count(),
+            { timeout: 5000 },
+        ).toBeGreaterThan(40);
+
+        await page.evaluate(() => {
+            const main = document.querySelector('.tvst-main');
+            if (main) main.scrollTop = main.scrollHeight;
+        });
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(95);
+        await expect(page.locator('#movies-pending-list-container .tvst-incremental-sentinel')).toHaveCount(0);
+
+        // 2. Perfil expandido con 55 series inicia en 40 y completa hasta 55 al hacer scroll
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('#profile-series-more').click();
+        await expect(page.locator('#profile-series-container .profile-card')).toHaveCount(40);
+        await page.locator('#profile-series-container .tvst-incremental-sentinel').scrollIntoViewIfNeeded();
+        await expect(page.locator('#profile-series-container .profile-card')).toHaveCount(55);
+
+        // 3. Focus Trap + pila anidada (#detail-modal -> #episode-modal) + retorno de foco
+        const exploreNavBtn = page.locator('.tvst-bottom-nav-btn[data-tab="explore"]');
+        await exploreNavBtn.focus();
+        await expect(exploreNavBtn).toBeFocused();
+
+        // Abrir detalle desde teclado / trigger en #app y comprobar focus trap con Tab y Shift+Tab
+        await page.evaluate(() => window.openDetail('tv', 1001));
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        await expect.poll(() => page.evaluate(() => {
+            const modal = document.getElementById('detail-modal');
+            return Boolean(modal && modal.contains(document.activeElement));
+        })).toBe(true);
+        await expect(page.locator('#app')).toHaveAttribute('aria-hidden', 'true');
+
+        await page.keyboard.press('Shift+Tab');
+        expect(await page.evaluate(() => document.getElementById('detail-modal')?.contains(document.activeElement))).toBe(true);
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(() => document.getElementById('detail-modal')?.contains(document.activeElement))).toBe(true);
+
+        // Abrir modal de episodio encima y comprobar que Escape cierra solo la capa superior
+        await page.locator('#detail-episodes-tab').click();
+        await page.locator('#episodes-list .tvst-continue-card').first().click();
+        await expect(page.locator('#episode-modal')).toBeVisible();
+        await expect.poll(() => page.evaluate(() => document.getElementById('episode-modal')?.contains(document.activeElement))).toBe(true);
+
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#episode-modal')).toBeHidden();
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        expect(await page.evaluate(() => document.getElementById('detail-modal')?.contains(document.activeElement))).toBe(true);
+
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#detail-modal')).toBeHidden();
+        await expect(exploreNavBtn).toBeFocused();
+
+        // 4. Explorar muestra skeleton específico de Tendencias y Ficha de detalle muestra skeleton estructural mientras responde TMDB
+        await exploreNavBtn.click();
+        await expect(page.locator('#search-results .tvst-trending-hero.is-skeleton')).toBeVisible();
+        await expect(page.locator('#search-results .tvst-trending-card.is-skeleton')).toHaveCount(6);
+
+        await expect(page.locator('#search-results')).toContainText('Trending Esqueleto');
+        await page.locator('#search-results .tvst-trending-hero').click();
+
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        await expect(page.locator('#modal-hero.is-skeleton')).toBeVisible();
+        await expect(page.locator('#detail-info-panel .tvst-detail-skeleton .tvst-cast-rail')).toBeVisible();
+
+        await expect(page.locator('#modal-title')).toHaveText('Trending Esqueleto');
+        await expect(page.locator('#modal-hero')).not.toHaveClass(/is-skeleton/);
+        await expect(page.locator('#detail-info-panel .tvst-info-genres-tags .tvst-genre-tag')).toHaveText(['Drama']);
+        await expect(page.locator('#detail-info-panel .tvst-info-release-date')).toContainText('10 de febrero de 2025');
+
+        // 4b. Serie NO añadida (901) oculta pestaña Episodios, arranca arriba (scrollTop === 0) y diferencia Streaming, Alquiler y Compra
+        await expect(page.locator('#detail-tabs')).toBeHidden();
+        await expect(page.locator('#detail-episodes-tab')).toBeHidden();
+        const detailScrollTop = await page.evaluate(() => document.querySelector('#detail-modal .tvst-modal-scroll')?.scrollTop || 0);
+        expect(detailScrollTop).toBe(0);
+
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="flatrate"] .tvst-provider-group-label')).toHaveText('Streaming');
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="flatrate"]')).toContainText('Netflix');
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="rent"] .tvst-provider-group-label')).toHaveText('Alquiler');
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="rent"]')).toContainText('Apple TV');
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="buy"] .tvst-provider-group-label')).toHaveText('Compra');
+        await expect(page.locator('#detail-info-panel .tvst-provider-group[data-provider-type="buy"]')).toContainText('Apple TV');
+
+        // 4c. Gráfica de calificación de episodios muestra E1, E2 en el eje X (también en vista "Todas") y está centrada
+        const chartToggle = page.locator('#episode-ratings-chart-root .tvst-epchart-toggle');
+        await expect(chartToggle).toBeVisible();
+        await chartToggle.click();
+        await expect(page.locator('#episode-ratings-chart-root .tvst-chart-x-ep-label')).toHaveText(['E1', 'E2']);
+        const chartCentered = await page.evaluate(() => {
+            const scroller = document.querySelector('#episode-ratings-chart-root .tvst-epchart-scroll');
+            const svg = document.querySelector('#episode-ratings-chart-root .tvst-epchart-svg');
+            if (!scroller || !svg) return false;
+            const sr = scroller.getBoundingClientRect();
+            const vr = svg.getBoundingClientRect();
+            const leftGap = vr.left - sr.left;
+            const rightGap = sr.right - vr.right;
+            return Math.abs(leftGap - rightGap) <= 2;
+        });
+        expect(chartCentered).toBe(true);
+
+        // Hacer scroll hacia abajo en la ficha, cerrarla pulsando una pestaña del menú inferior y verificar vistas por defecto
+        await page.evaluate(() => {
+            const sc = document.querySelector('#detail-modal .tvst-modal-scroll');
+            if (sc) sc.scrollTop = 240;
+        });
+
+        // Cambiar a Películas -> Próximamente, luego pulsar Perfil -> Películas, y comprobar que al pulsar el menú inferior vuelve a la vista predeterminada
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#detail-modal')).toBeHidden();
+        await expect(page.locator('#content-movies')).toBeVisible();
+        await expect(page.locator('#movies-subtab-pending-list')).toHaveClass(/is-active/);
+        await page.locator('#movies-subtab-upcoming').click();
+        await expect(page.locator('#movies-subtab-upcoming')).toHaveClass(/is-active/);
+
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await expect(page.locator('#profile-tab-series')).toHaveClass(/is-active/);
+        await page.locator('#profile-tab-movies').click();
+        await expect(page.locator('#profile-tab-movies')).toHaveClass(/is-active/);
+
+        // Al pulsar Perfil de nuevo en el menú inferior debe volver a Series
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await expect(page.locator('#profile-tab-series')).toHaveClass(/is-active/);
+
+        // Al pulsar Películas en el menú inferior debe volver a Lista Pendiente
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-subtab-pending-list')).toHaveClass(/is-active/);
+
+        // Abrir otra ficha con el scroll modificado en Ajustes -> Guía y pulsar Ajustes en el menú inferior
+        await page.locator('.tvst-bottom-nav-btn[data-tab="settings"]').click();
+        await page.locator('#settings-subtab-guide').click();
+        await expect(page.locator('#settings-subtab-guide')).toHaveClass(/is-active/);
+        await page.evaluate(() => window.openDetail('tv', 901));
+        await expect(page.locator('#detail-modal')).toBeVisible();
+        await page.locator('.tvst-bottom-nav-btn[data-tab="settings"]').click();
+        await expect(page.locator('#detail-modal')).toBeHidden();
+        await expect(page.locator('#settings-subtab-general')).toHaveClass(/is-active/);
+
         expect(pageErrors).toEqual([]);
     });
 });

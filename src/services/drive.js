@@ -1,12 +1,19 @@
 /**
- * Drive Service - Google Drive Integration
+ * Drive Service - Google Drive Integration (ES Module)
  *
  * OAuth vía Google Identity Services (GIS) + llamadas Drive con fetch.
  * No usa gapi.client.init (falla a menudo con API keys restringidas).
  */
 
+function readGoogleClientIdRaw() {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.CONFIG_GOOGLE_CLIENT_ID !== 'undefined') {
+        return String(globalThis.CONFIG_GOOGLE_CLIENT_ID);
+    }
+    return typeof CONFIG_GOOGLE_CLIENT_ID !== 'undefined' ? String(CONFIG_GOOGLE_CLIENT_ID) : '';
+}
+
 function getGoogleClientId() {
-    const id = typeof CONFIG_GOOGLE_CLIENT_ID !== 'undefined' ? String(CONFIG_GOOGLE_CLIENT_ID).trim() : '';
+    const id = readGoogleClientIdRaw().trim();
     if (!id || id.includes('tu_client_id')) return '';
     return id;
 }
@@ -99,18 +106,23 @@ async function initDriveService() {
 function persistDriveToken(token, expiresIn = 3600) {
     const expiresAt = Date.now() + ((expiresIn || 3600) * 1000);
     tokenExpiresAt = expiresAt;
-    localStorage.setItem(DRIVE_TOKEN_STORAGE_KEY, JSON.stringify({
-        accessToken: token,
-        expiresAt,
-    }));
+    if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(DRIVE_TOKEN_STORAGE_KEY, JSON.stringify({
+            accessToken: token,
+            expiresAt,
+        }));
+    }
 }
 
 function clearPersistedDriveToken() {
-    localStorage.removeItem(DRIVE_TOKEN_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(DRIVE_TOKEN_STORAGE_KEY);
+    }
     tokenExpiresAt = 0;
 }
 
 function getPersistedDriveTokenRaw() {
+    if (typeof localStorage === 'undefined') return null;
     try {
         const raw = localStorage.getItem(DRIVE_TOKEN_STORAGE_KEY);
         if (!raw) return null;
@@ -161,7 +173,10 @@ function loadGIS() {
 
     gisLoadPromise = new Promise((resolve, reject) => {
         const initClient = () => {
-            tokenClient = google.accounts.oauth2.initTokenClient({
+            const oauth2 = typeof google !== 'undefined'
+                ? google.accounts?.oauth2
+                : globalThis.google?.accounts?.oauth2;
+            tokenClient = oauth2.initTokenClient({
                 client_id: getGoogleClientId(),
                 scope: SCOPES,
                 callback: (response) => {
@@ -194,12 +209,19 @@ function loadGIS() {
             resolve();
         };
 
-        if (window.google?.accounts?.oauth2) {
+        const existingGoogle = (typeof window !== 'undefined' && window.google?.accounts?.oauth2)
+            || globalThis.google?.accounts?.oauth2;
+        if (existingGoogle) {
             try {
                 initClient();
             } catch (error) {
                 reject(error);
             }
+            return;
+        }
+
+        if (typeof document === 'undefined') {
+            reject(new Error('Google Identity Services requiere navegador'));
             return;
         }
 
@@ -280,8 +302,6 @@ async function ensureValidAccessToken(options = {}) {
     }
 
     if (interactive) {
-        // Cancelar cualquier intento silencioso colgado y lanzar el popup síncronamente
-        // para conservar el gesto de usuario (user activation).
         renewPromise = null;
         try {
             return await requestAccessToken('');
@@ -294,7 +314,6 @@ async function ensureValidAccessToken(options = {}) {
         }
     }
 
-    // Si aún es válido (>15s) y no hay gesto de usuario, seguir usándolo sin lanzar popup bloqueado
     if (!hasUserActivationForPopup()) {
         if (isTokenFresh(15 * 1000)) {
             return { access_token: accessToken };
@@ -329,7 +348,10 @@ async function authenticate() {
 function signOut() {
     if (accessToken) {
         try {
-            google.accounts.oauth2.revoke(accessToken, () => {
+            const oauth2 = typeof google !== 'undefined'
+                ? google.accounts?.oauth2
+                : globalThis.google?.accounts?.oauth2;
+            oauth2?.revoke?.(accessToken, () => {
                 console.log('[Drive] Token revocado');
             });
         } catch (_) { /* ignore */ }
@@ -342,6 +364,18 @@ function signOut() {
 
 function resetDriveDataFileCache() {
     dataFileId = null;
+    findOrCreatePromise = null;
+}
+
+function resetDriveStateForTests() {
+    clearPendingTokenRequest();
+    tokenClient = null;
+    gisInited = false;
+    accessToken = null;
+    tokenExpiresAt = 0;
+    dataFileId = null;
+    renewPromise = null;
+    gisLoadPromise = null;
     findOrCreatePromise = null;
 }
 
@@ -371,7 +405,7 @@ async function driveFetch(url, options = {}) {
         throw err;
     }
 
-    const contentType = response.headers.get('content-type') || '';
+    const contentType = response.headers?.get?.('content-type') || '';
     if (contentType.includes('application/json')) {
         return response.json();
     }
@@ -550,7 +584,7 @@ async function getUserInfo() {
     });
 }
 
-window.DriveService = {
+const DriveService = {
     initDriveService,
     isDriveServiceReady,
     authenticate,
@@ -564,18 +598,41 @@ window.DriveService = {
     resetDriveDataFileCache,
 };
 
-window.initDriveService = initDriveService;
-window.isDriveServiceReady = isDriveServiceReady;
-window.authenticate = authenticate;
-window.ensureValidAccessToken = ensureValidAccessToken;
-window.signOut = signOut;
-window.isAuthenticated = isAuthenticated;
-window.hasGoogleConfig = hasGoogleConfig;
-window.formatDriveError = formatDriveError;
-window.loadUserData = loadUserData;
-window.saveUserData = saveUserData;
-window.getUserInfo = getUserInfo;
-window.findOrCreateDataFile = findOrCreateDataFile;
-window.resetDriveDataFileCache = resetDriveDataFileCache;
+if (typeof window !== 'undefined') {
+    window.DriveService = DriveService;
+    window.initDriveService = initDriveService;
+    window.isDriveServiceReady = isDriveServiceReady;
+    window.authenticate = authenticate;
+    window.ensureValidAccessToken = ensureValidAccessToken;
+    window.signOut = signOut;
+    window.isAuthenticated = isAuthenticated;
+    window.hasGoogleConfig = hasGoogleConfig;
+    window.formatDriveError = formatDriveError;
+    window.loadUserData = loadUserData;
+    window.saveUserData = saveUserData;
+    window.getUserInfo = getUserInfo;
+    window.findOrCreateDataFile = findOrCreateDataFile;
+    window.resetDriveDataFileCache = resetDriveDataFileCache;
+}
 
-console.log('[Drive] drive-service.js cargado');
+export {
+    DriveService,
+    getGoogleClientId,
+    hasGoogleConfig,
+    formatDriveError,
+    initDriveService,
+    isDriveServiceReady,
+    persistDriveToken,
+    clearPersistedDriveToken,
+    restoreAccessToken,
+    authenticate,
+    ensureValidAccessToken,
+    signOut,
+    isAuthenticated,
+    loadUserData,
+    saveUserData,
+    getUserInfo,
+    findOrCreateDataFile,
+    resetDriveDataFileCache,
+    resetDriveStateForTests,
+};

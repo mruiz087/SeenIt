@@ -140,10 +140,13 @@
                     </div>
                     <div id="explore-filters-panel" class="tvst-explore-filters-panel hidden">
                         <div class="tvst-explore-filters-grid">
-                            <div class="tvst-explore-filter-field">
+                            <label class="tvst-explore-filter-field">
                                 <span class="tvst-explore-filter-label">Plataformas</span>
-                                <button type="button" id="explore-filter-subs" class="tvst-explore-filter-toggle" onclick="toggleExploreSubsFilter()" aria-pressed="false">Mis plataformas</button>
-                            </div>
+                                <select id="explore-filter-platform" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Filtrar por plataforma">
+                                    <option value="">Todas las plataformas</option>
+                                    <option value="subs">Mis plataformas</option>
+                                </select>
+                            </label>
                             <label class="tvst-explore-filter-field">
                                 <span class="tvst-explore-filter-label">Género</span>
                                 <select id="explore-filter-genre" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Filtrar por género">
@@ -165,6 +168,14 @@
                                     <option value="7.5">7.5+ ★</option>
                                     <option value="7">7.0+ ★</option>
                                     <option value="6">6.0+ ★</option>
+                                </select>
+                            </label>
+                            <label class="tvst-explore-filter-field">
+                                <span class="tvst-explore-filter-label">Ordenar por</span>
+                                <select id="explore-filter-sort" class="tvst-explore-filter-select" onchange="onExploreFilterChange()" aria-label="Criterio de ordenación">
+                                    <option value="popularity">Popularidad</option>
+                                    <option value="rating">Mejor valoradas</option>
+                                    <option value="recent">Más recientes</option>
                                 </select>
                             </label>
                         </div>
@@ -734,35 +745,34 @@
                 </div>
             </div>
         </main>
-
-        <nav class="tvst-bottom-nav" aria-label="Principal">
-            <button type="button" onclick="switchTab('series')" class="tvst-bottom-nav-btn is-active" data-tab="series">
-                <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="1.5"/><path d="M8 3l4 3 4-3"/><path d="M8 11h8M8 15h5"/></svg>
-                <span data-i18n="nav.series">Series</span>
-            </button>
-            <button type="button" onclick="switchTab('movies')" class="tvst-bottom-nav-btn" data-tab="movies">
-                <svg viewBox="0 0 24 24"><path d="M4 6h12l4-2v16l-4-2H4a1 1 0 01-1-1V7a1 1 0 011-1z"/><path d="M16 6l4-2M16 18l4 2M7 10l2 1.5L7 13M7 14l2 1.5"/></svg>
-                <span data-i18n="nav.movies">Películas</span>
-            </button>
-            <button type="button" onclick="switchTab('explore')" class="tvst-bottom-nav-btn" data-tab="explore">
-                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                <span data-i18n="nav.explore">Explorar</span>
-            </button>
-            <button type="button" onclick="switchTab('profile')" class="tvst-bottom-nav-btn" data-tab="profile">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>
-                <span data-i18n="nav.profile">Perfil</span>
-            </button>
-            <button type="button" onclick="switchTab('settings')" class="tvst-bottom-nav-btn" data-tab="settings">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-                <span data-i18n="nav.settings">Ajustes</span>
-            </button>
-        </nav>
-
         </div>
     </div>
 
+    <nav class="tvst-bottom-nav" aria-label="Principal">
+        <button type="button" onclick="switchTab('series')" class="tvst-bottom-nav-btn is-active" data-tab="series">
+            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="1.5"/><path d="M8 3l4 3 4-3"/><path d="M8 11h8M8 15h5"/></svg>
+            <span data-i18n="nav.series">Series</span>
+        </button>
+        <button type="button" onclick="switchTab('movies')" class="tvst-bottom-nav-btn" data-tab="movies">
+            <svg viewBox="0 0 24 24"><path d="M4 6h12l4-2v16l-4-2H4a1 1 0 01-1-1V7a1 1 0 011-1z"/><path d="M16 6l4-2M16 18l4 2M7 10l2 1.5L7 13M7 14l2 1.5"/></svg>
+            <span data-i18n="nav.movies">Películas</span>
+        </button>
+        <button type="button" onclick="switchTab('explore')" class="tvst-bottom-nav-btn" data-tab="explore">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <span data-i18n="nav.explore">Explorar</span>
+        </button>
+        <button type="button" onclick="switchTab('profile')" class="tvst-bottom-nav-btn" data-tab="profile">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>
+            <span data-i18n="nav.profile">Perfil</span>
+        </button>
+        <button type="button" onclick="switchTab('settings')" class="tvst-bottom-nav-btn" data-tab="settings">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+            <span data-i18n="nav.settings">Ajustes</span>
+        </button>
+    </nav>
+
     <!-- Modal detalle estilo TVST -->
-    <div id="detail-modal" class="tvst-modal hidden">
+    <div id="detail-modal" class="tvst-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div class="tvst-modal-backdrop" onclick="closeDetailMenu(); closeModal()"></div>
         <div class="tvst-modal-sheet">
             <div class="tvst-modal-scroll">
@@ -823,7 +833,7 @@
     </div>
 
     <!-- Modal ficha de episodio -->
-    <div id="episode-modal" class="tvst-modal hidden">
+    <div id="episode-modal" class="tvst-modal hidden" role="dialog" aria-modal="true" aria-labelledby="episode-title">
         <div class="tvst-modal-backdrop" onclick="closeEpisodeModal()"></div>
         <div class="tvst-modal-sheet tvst-episode-sheet">
             <div class="tvst-modal-scroll">
@@ -865,7 +875,7 @@
     </div>
 
     <!-- Modal ficha de actor -->
-    <div id="person-modal" class="tvst-modal tvst-modal-elevated hidden">
+    <div id="person-modal" class="tvst-modal tvst-modal-elevated hidden" role="dialog" aria-modal="true" aria-labelledby="person-name">
         <div class="tvst-modal-backdrop" onclick="closePersonModal()"></div>
         <div class="tvst-modal-sheet tvst-person-sheet">
             <div class="tvst-modal-scroll">
@@ -895,7 +905,7 @@
     </div>
 
     <!-- Modal lista personalizada -->
-    <div id="list-modal" class="tvst-modal tvst-modal-elevated hidden">
+    <div id="list-modal" class="tvst-modal tvst-modal-elevated hidden" role="dialog" aria-modal="true" aria-labelledby="list-modal-title">
         <div class="tvst-modal-backdrop" onclick="closeListModal()"></div>
         <div class="tvst-modal-sheet">
             <div class="tvst-modal-scroll">
@@ -941,7 +951,7 @@
     </div>
 
     <!-- Picker añadir a lista -->
-    <div id="list-picker-modal" class="tvst-modal tvst-modal-elevated hidden">
+    <div id="list-picker-modal" class="tvst-modal tvst-modal-elevated hidden" role="dialog" aria-modal="true" aria-labelledby="list-picker-modal-title">
         <div class="tvst-modal-backdrop" onclick="closeListPicker()"></div>
         <div class="tvst-modal-sheet tvst-list-picker-sheet">
             <div class="tvst-modal-scroll">
@@ -949,7 +959,7 @@
                     <button type="button" class="tvst-hero-close" onclick="closeListPicker()" aria-label="Cerrar">
                         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
                     </button>
-                    <h2 class="tvst-list-modal-title">Añadir a lista</h2>
+                    <h2 id="list-picker-modal-title" class="tvst-list-modal-title">Añadir a lista</h2>
                 </header>
                 <div id="list-picker-body" class="tvst-list-picker-body"></div>
             </div>
@@ -1127,8 +1137,6 @@
     <input type="file" id="import-file" accept=".json" class="hidden" onchange="handleImport(event)">
 
     <script src="config.js" onerror="console.warn('[Config] config.js no encontrado')"></script>
-    <script src="tmdb-service.js"></script>
-    <script src="drive-service.js"></script>
     <script type="module" src="./src/main.js"></script>
     <script>
         if ('serviceWorker' in navigator) {

@@ -11,8 +11,6 @@
           "i18n.js",
           "app.js",
           "migration-service.js",
-          "drive-service.js",
-          "tmdb-service.js",
           "manifest.json",
           "sw.js",
           "config.example.js",

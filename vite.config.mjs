@@ -15,8 +15,6 @@ function seenitStaticAndSwPlugin() {
 
             const filesToCopy = [
                 'i18n.js',
-                'tmdb-service.js',
-                'drive-service.js',
                 'config.example.js',
                 'manifest.json',
             ];
@@ -52,8 +50,6 @@ function seenitStaticAndSwPlugin() {
                 './index.html',
                 './manifest.json',
                 './i18n.js',
-                './drive-service.js',
-                './tmdb-service.js',
                 ...hashedAssets,
                 ...iconFiles,
             ];

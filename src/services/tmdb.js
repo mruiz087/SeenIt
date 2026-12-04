@@ -1,32 +1,50 @@
 /**
- * TMDB Service - The Movie Database API Integration
- * 
- * Este servicio maneja todas las llamadas a la API de TMDB
- * para buscar películas, series y obtener detalles.
- * 
- * Requiere:
- * - API Key de TMDB (gratuita en https://www.themoviedb.org/settings/api)
- * 
- * Documentación: https://developers.themoviedb.org/3
+ * TMDB Service - The Movie Database API Integration (ES Module)
+ *
+ * Maneja todas las llamadas a la API de TMDB para buscar películas, series,
+ * obtener detalles, temporadas (con caché IndexedDB) y plataformas.
  */
+
+import { TMDB_SPANISH_GENRES } from '../core/detail-meta.js';
 
 // ============================================
 // CONFIGURACIÓN
 // ============================================
 
-function isTmdbProxyEnabled() {
+function readTmdbProxyFlag() {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.CONFIG_TMDB_PROXY !== 'undefined') {
+        return Boolean(globalThis.CONFIG_TMDB_PROXY);
+    }
     return typeof CONFIG_TMDB_PROXY !== 'undefined' && Boolean(CONFIG_TMDB_PROXY);
 }
 
+function readTmdbConfiguredFlag() {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.CONFIG_TMDB_CONFIGURED !== 'undefined') {
+        return Boolean(globalThis.CONFIG_TMDB_CONFIGURED);
+    }
+    return typeof CONFIG_TMDB_CONFIGURED === 'undefined' ? true : Boolean(CONFIG_TMDB_CONFIGURED);
+}
+
+function readTmdbApiKeyRaw() {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.CONFIG_TMDB_API_KEY !== 'undefined') {
+        return String(globalThis.CONFIG_TMDB_API_KEY);
+    }
+    return typeof CONFIG_TMDB_API_KEY !== 'undefined' ? String(CONFIG_TMDB_API_KEY) : '';
+}
+
+function isTmdbProxyEnabled() {
+    return readTmdbProxyFlag();
+}
+
 function getTmdbApiKey() {
-    const key = typeof CONFIG_TMDB_API_KEY !== 'undefined' ? String(CONFIG_TMDB_API_KEY).trim() : '';
+    const key = readTmdbApiKeyRaw().trim();
     if (!key || key.includes('tu_api_key')) return '';
     return key;
 }
 
 function hasTmdbConfig() {
     if (isTmdbProxyEnabled()) {
-        return typeof CONFIG_TMDB_CONFIGURED === 'undefined' ? true : Boolean(CONFIG_TMDB_CONFIGURED);
+        return readTmdbConfiguredFlag();
     }
     return Boolean(getTmdbApiKey());
 }
@@ -258,10 +276,11 @@ async function putSeasonsToIdb(entries) {
 }
 
 async function loadSeasonCacheFromStorage() {
-    // Liberar localStorage legado para evitar QuotaExceededError en la biblioteca del usuario
-    try {
-        localStorage.removeItem(SEASON_CACHE_STORAGE_KEY);
-    } catch (_) { /* ignore */ }
+    if (typeof localStorage !== 'undefined') {
+        try {
+            localStorage.removeItem(SEASON_CACHE_STORAGE_KEY);
+        } catch (_) { /* ignore */ }
+    }
 
     try {
         const db = await openTmdbIdb();
@@ -292,7 +311,6 @@ async function loadSeasonCacheFromStorage() {
             }
         }
 
-        // Migrar caché monolítica v1 si aún existe
         if (db.objectStoreNames.contains(TMDB_IDB_LEGACY_STORE)) {
             const legacy = await new Promise((resolve) => {
                 try {
@@ -338,33 +356,22 @@ const seasonCacheReadyPromise = loadSeasonCacheFromStorage();
 // FUNCIONES AUXILIARES
 // ============================================
 
-/**
- * Construye la URL de la imagen
- * @param {string} path - Ruta de la imagen (ej: '/abc123.jpg')
- * @param {string} size - Tamaño de la imagen (w92, w154, w185, w342, w500, w780, original)
- * @returns {string} URL completa de la imagen
- */
 function getImageUrl(path, size = 'w500') {
     if (!path) return null;
     return `${TMDB_IMAGE_BASE_URL}/${size}${path}`;
 }
 
-/**
- * Realiza una petición a la API de TMDB con control de concurrencia,
- * deduplicación en curso y reintento automático en 429/errores transitorios.
- * @param {string} endpoint - Endpoint de la API
- * @param {Object} params - Parámetros de la query
- * @param {Object} [options] - Opciones ({ signal })
- * @returns {Promise<Object>} Respuesta de la API
- */
 async function fetchTMDB(endpoint, params = {}, options = {}) {
     if (!hasTmdbConfig()) {
         throw new Error('CONFIG_TMDB_MISSING');
     }
 
     const useProxy = isTmdbProxyEnabled();
+    const proxyOrigin = (typeof window !== 'undefined' && window.location?.origin)
+        ? window.location.origin
+        : (typeof globalThis !== 'undefined' && globalThis.location?.origin) || 'http://localhost';
     const url = useProxy
-        ? new URL(`/api/tmdb${endpoint}`, window.location.origin)
+        ? new URL(`/api/tmdb${endpoint}`, proxyOrigin)
         : new URL(`${TMDB_BASE_URL}${endpoint}`);
 
     const cleanEntries = Object.entries(params)
@@ -402,7 +409,7 @@ async function fetchTMDB(endpoint, params = {}, options = {}) {
             const status = response.status;
             const retryable = status === 429 || status === 502 || status === 503 || status === 504;
             if (retryable && attempt < maxAttempts - 1) {
-                const retryHeader = Number(response.headers.get('retry-after'));
+                const retryHeader = Number(response.headers?.get?.('retry-after'));
                 const backoffMs = Number.isFinite(retryHeader) && retryHeader > 0
                     ? Math.min(4000, retryHeader * 1000)
                     : Math.min(3000, 350 * (2 ** attempt));
@@ -410,7 +417,7 @@ async function fetchTMDB(endpoint, params = {}, options = {}) {
                 continue;
             }
 
-            const err = new Error(`Error TMDB: ${status} ${response.statusText}`);
+            const err = new Error(`Error TMDB: ${status} ${response.statusText || ''}`.trim());
             err.status = status;
             throw err;
         }
@@ -438,12 +445,6 @@ async function fetchTMDB(endpoint, params = {}, options = {}) {
     return promise;
 }
 
-/**
- * Resuelve un ID externo (imdb_id / tvdb_id) a IDs TMDB.
- * @param {string|number} externalId
- * @param {'imdb_id'|'tvdb_id'} externalSource
- * @returns {Promise<{movieId:number|null, tvId:number|null, raw:Object}>}
- */
 async function findByExternalId(externalId, externalSource) {
     const key = `${externalSource}:${externalId}`;
     if (findExternalCache.has(key)) {
@@ -463,9 +464,6 @@ async function findByExternalId(externalId, externalSource) {
     return result;
 }
 
-/**
- * Fallback por título + año (menos fiable que find externo).
- */
 async function findMovieByTitleYear(title, year) {
     const response = await searchMovies(title, 1);
     const results = response.results || [];
@@ -506,13 +504,6 @@ async function findTVByTitleYear(title, year) {
 // BÚSQUEDA
 // ============================================
 
-/**
- * Busca películas y series
- * @param {string} query - Término de búsqueda
- * @param {number} page - Página de resultados (default: 1)
- * @param {Object} [options] - Opciones ({ signal })
- * @returns {Promise<Object>} Resultados con películas y series
- */
 async function searchMulti(query, page = 1, options = {}) {
     const cacheKey = `${String(query || '').trim().toLowerCase()}|p=${page}`;
     const cached = getTimedCache(searchMultiCache, cacheKey, SESSION_SEARCH_TTL_MS);
@@ -520,19 +511,18 @@ async function searchMulti(query, page = 1, options = {}) {
 
     try {
         const response = await fetchTMDB('/search/multi', {
-            query: query,
-            page: page,
+            query,
+            page,
             include_adult: false,
         }, options);
 
-        // Filtrar solo películas y series
         const results = (response.results || []).filter(item =>
             item.media_type === 'movie' || item.media_type === 'tv',
         );
 
         const normalized = {
             ...response,
-            results: results,
+            results,
             total_results: results.length,
         };
         setTimedCache(searchMultiCache, cacheKey, normalized, 100);
@@ -545,17 +535,11 @@ async function searchMulti(query, page = 1, options = {}) {
     }
 }
 
-/**
- * Busca solo películas
- * @param {string} query - Término de búsqueda
- * @param {number} page - Página de resultados (default: 1)
- * @returns {Promise<Object>} Resultados de películas
- */
 async function searchMovies(query, page = 1) {
     try {
         return await fetchTMDB('/search/movie', {
-            query: query,
-            page: page,
+            query,
+            page,
             include_adult: false,
         });
     } catch (error) {
@@ -564,17 +548,11 @@ async function searchMovies(query, page = 1) {
     }
 }
 
-/**
- * Busca solo series
- * @param {string} query - Término de búsqueda
- * @param {number} page - Página de resultados (default: 1)
- * @returns {Promise<Object>} Resultados de series
- */
 async function searchTV(query, page = 1) {
     try {
         return await fetchTMDB('/search/tv', {
-            query: query,
-            page: page,
+            query,
+            page,
             include_adult: false,
         });
     } catch (error) {
@@ -589,9 +567,12 @@ async function searchTV(query, page = 1) {
 
 function getPreferredProviderCountryCode() {
     try {
-        const raw = typeof window.getPreferredProviderCountry === 'function'
-            ? window.getPreferredProviderCountry()
-            : 'ES';
+        const getter = (typeof window !== 'undefined' && typeof window.getPreferredProviderCountry === 'function')
+            ? window.getPreferredProviderCountry
+            : (typeof globalThis !== 'undefined' && typeof globalThis.getPreferredProviderCountry === 'function'
+                ? globalThis.getPreferredProviderCountry
+                : null);
+        const raw = getter ? getter() : 'ES';
         const normalized = String(raw || 'ES').trim().toUpperCase();
         return normalized || 'ES';
     } catch (_) {
@@ -605,34 +586,38 @@ function extractWatchProvidersFromResponse(response, countryCode = getPreferredP
     const countryKey = Object.keys(countries).find(key => key.toUpperCase() === target);
     const countryData = countryKey ? countries[countryKey] : {};
 
-    const rawProviders = [
-        ...(countryData.flatrate || []),
-        ...(countryData.rent || []),
-        ...(countryData.buy || []),
+    const buckets = [
+        { type: 'flatrate', list: countryData.flatrate || [] },
+        { type: 'flatrate', list: countryData.free || [] },
+        { type: 'flatrate', list: countryData.ads || [] },
+        { type: 'rent', list: countryData.rent || [] },
+        { type: 'buy', list: countryData.buy || [] },
     ];
 
-    const seen = new Set();
-    const deduped = [];
-    for (const provider of rawProviders) {
-        const key = provider?.provider_id != null
-            ? `id:${provider.provider_id}`
-            : `name:${String(provider?.provider_name || '').trim().toLowerCase()}`;
-        if (!provider?.provider_name || seen.has(key)) continue;
-        seen.add(key);
-        deduped.push({
-            provider_id: provider.provider_id ?? null,
-            provider_name: provider.provider_name,
-            logo_path: provider.logo_path || null,
-        });
+    const byKey = new Map();
+    for (const { type, list } of buckets) {
+        for (const provider of list) {
+            if (!provider?.provider_name) continue;
+            const key = provider.provider_id != null
+                ? `id:${provider.provider_id}`
+                : `name:${String(provider.provider_name).trim().toLowerCase()}`;
+            const existing = byKey.get(key);
+            if (!existing) {
+                byKey.set(key, {
+                    provider_id: provider.provider_id ?? null,
+                    provider_name: provider.provider_name,
+                    logo_path: provider.logo_path || null,
+                    types: [type],
+                });
+            } else {
+                if (!existing.types.includes(type)) existing.types.push(type);
+                if (!existing.logo_path && provider.logo_path) existing.logo_path = provider.logo_path;
+            }
+        }
     }
-    return deduped;
+    return [...byKey.values()];
 }
 
-/**
- * Obtiene detalles de una película (incluye créditos, recomendaciones y plataformas)
- * @param {number} id - ID de TMDB de la película
- * @returns {Promise<Object>} Detalles de la película
- */
 async function getMovieDetails(id) {
     const country = getPreferredProviderCountryCode();
     const cacheKey = `${country}:${id}`;
@@ -673,11 +658,6 @@ async function getMovieDetails(id) {
     }
 }
 
-/**
- * Meta ligera de película (géneros, runtime, países y saga/colección).
- * @param {number} id - ID de TMDB de la película
- * @returns {Promise<{id_tmdb:number, generos:string[], runtime:number|null, paises:string[], coleccion:Object|null}>}
- */
 async function getMovieFilterMeta(id) {
     const cacheKey = String(id);
     const country = getPreferredProviderCountryCode();
@@ -724,11 +704,6 @@ function slimNextEpisode(raw) {
     };
 }
 
-/**
- * Obtiene detalles de una serie (incluye créditos, recomendaciones y plataformas)
- * @param {number} id - ID de TMDB de la serie
- * @returns {Promise<Object>} Detalles de la serie con temporadas y episodios
- */
 async function getTVDetails(id) {
     const country = getPreferredProviderCountryCode();
     const cacheKey = `${country}:${id}`;
@@ -762,10 +737,6 @@ async function getTVDetails(id) {
     }
 }
 
-/**
- * Meta ligera de serie (status + temporadas + next_episode_to_air) sin credits/recomendaciones.
- * Usado por timelines para no pagar el coste del detalle completo.
- */
 async function getTVShowMeta(id, options = {}) {
     const cacheKey = String(id);
     if (!options.force && tvMetaCache.has(cacheKey)) {
@@ -819,12 +790,6 @@ async function fetchSingleSeasonFromNetwork(tvId, seasonNumber) {
     }
 }
 
-/**
- * Obtiene detalles de una temporada específica
- * @param {number} tvId - ID de TMDB de la serie
- * @param {number} seasonNumber - Número de temporada
- * @returns {Promise<Object>} Detalles de la temporada con episodios
- */
 async function getSeasonDetails(tvId, seasonNumber, options = {}) {
     await seasonCacheReadyPromise;
     const requireRatings = Boolean(options?.requireRatings);
@@ -846,14 +811,6 @@ async function getSeasonDetails(tvId, seasonNumber, options = {}) {
     return promise;
 }
 
-/**
- * Obtiene múltiples temporadas de una serie agrupándolas en lotes de hasta 20
- * mediante append_to_response=season/X, reduciendo drásticamente el número de peticiones.
- * @param {number} tvId - ID de TMDB de la serie
- * @param {Array<number>} seasonNumbers - Números de temporada
- * @param {Object} [options] - Opciones ({ requireRatings })
- * @returns {Promise<Map<number, Object>>} Mapa numeroTemporada -> { episodes }
- */
 async function getSeasonsBatch(tvId, seasonNumbers = [], options = {}) {
     await seasonCacheReadyPromise;
     const requireRatings = Boolean(options?.requireRatings);
@@ -968,7 +925,6 @@ async function getSeasonsBatch(tvId, seasonNumbers = [], options = {}) {
                     }));
                 }
             } catch (batchErr) {
-                // Fallback a peticiones individuales si el lote completo falla (p. ej. temporada ausente rompe append)
                 await Promise.all(chunk.map(async (num) => {
                     const cacheKey = `${tvId}:${num}`;
                     try {
@@ -997,7 +953,9 @@ function clearSeasonDetailsCache(tvId = null) {
         seasonInflight.clear();
         tvMetaCache.clear();
         tvDetailsCache.clear();
-        try { localStorage.removeItem(SEASON_CACHE_STORAGE_KEY); } catch (_) { /* ignore */ }
+        if (typeof localStorage !== 'undefined') {
+            try { localStorage.removeItem(SEASON_CACHE_STORAGE_KEY); } catch (_) { /* ignore */ }
+        }
         openTmdbIdb().then((db) => {
             if (!db) return;
             try {
@@ -1054,7 +1012,6 @@ function extractRegionalReleaseDate(releaseDatesPayload, fallbackDate = null, co
     const countryBlock = results.find(r => String(r?.iso_3166_1 || '').trim().toUpperCase() === target);
     const entries = Array.isArray(countryBlock?.release_dates) ? countryBlock.release_dates : [];
 
-    // Orden de prioridad alineado con TMDB: cines (3), limitada (2), digital (4), TV (6), premiere (1), físico (5)
     const typePriority = [3, 2, 4, 6, 1, 5];
     for (const type of typePriority) {
         const dates = entries
@@ -1106,11 +1063,6 @@ function extractCollectionFromTmdb(data) {
     };
 }
 
-/**
- * Normaliza los datos de una película al formato de la app
- * @param {Object} data - Datos crudos de TMDB
- * @returns {Object} Datos normalizados
- */
 function normalizeMovieData(data) {
     const country = getPreferredProviderCountryCode();
     const fallbackDate = data.release_date ? String(data.release_date).slice(0, 10) : null;
@@ -1160,11 +1112,6 @@ function normalizeMovieData(data) {
     return normalized;
 }
 
-/**
- * Normaliza los datos de una serie al formato de la app
- * @param {Object} data - Datos crudos de TMDB
- * @returns {Object} Datos normalizados
- */
 function normalizeTVData(data) {
     const seasons = data.seasons || [];
 
@@ -1177,7 +1124,7 @@ function normalizeTVData(data) {
         puntuacion: 0,
         estado: 'pending',
         tipo: 'tv',
-        fecha_estreno: data.first_air_date,
+        fecha_estreno: data.first_air_date || seasons.find(s => s.season_number === 1)?.air_date || seasons[0]?.air_date || null,
         generos: data.genres?.map(g => g.name) || [],
         paises: extractCountryCodesFromTmdb(data),
         overview: data.overview,
@@ -1207,6 +1154,7 @@ function normalizeTVData(data) {
             episodio_count: s.episode_count,
             poster: getImageUrl(s.poster_path, 'w342'),
             especial: s.season_number === 0,
+            air_date: s.air_date || null,
         })),
         status: data.status || 'Unknown',
         next_episode_to_air: slimNextEpisode(data.next_episode_to_air),
@@ -1221,11 +1169,6 @@ function normalizeTVData(data) {
     return normalized;
 }
 
-/**
- * Normaliza los resultados de búsqueda
- * @param {Object} item - Item de resultado de TMDB
- * @returns {Object} Datos normalizados
- */
 function normalizeSearchResult(item) {
     const baseData = {
         id_tmdb: item.id,
@@ -1258,12 +1201,6 @@ function normalizeSearchResult(item) {
     return baseData;
 }
 
-/**
- * Obtiene proveedores de visualización de una serie o película
- * @param {string} type - 'tv' o 'movie'
- * @param {number} id - ID de TMDB
- * @returns {Promise<Array>} Lista de proveedores normalizados
- */
 async function getWatchProviders(type, id) {
     const country = getPreferredProviderCountryCode();
     const cacheKey = `${country}:${type}:${id}`;
@@ -1326,6 +1263,20 @@ function clearWatchProvidersCache() {
     collectionDetailsCache.clear();
     providerDirectoryCache.clear();
     discoverCache.clear();
+}
+
+function resetTmdbCachesForTests() {
+    clearSeasonDetailsCache();
+    clearWatchProvidersCache();
+    findExternalCache.clear();
+    movieFilterMetaCache.clear();
+    videosCache.clear();
+    personDetailsCache.clear();
+    personCreditsCache.clear();
+    searchMultiCache.clear();
+    trendingCache.clear();
+    genresCache.clear();
+    inflightTmdbFetch.clear();
 }
 
 async function getCollectionDetails(collectionId) {
@@ -1437,10 +1388,6 @@ async function getTitleVideos(tipo, id) {
     }
 }
 
-/**
- * Detalles de una persona (actor / crew)
- * @param {number} id - ID TMDB de persona
- */
 async function getPersonDetails(id) {
     const cacheKey = String(id);
     const cached = getTimedCache(personDetailsCache, cacheKey, SESSION_DETAIL_TTL_MS);
@@ -1465,11 +1412,6 @@ async function getPersonDetails(id) {
     }
 }
 
-/**
- * Filmografía combinada (cast) de una persona
- * @param {number} id - ID TMDB de persona
- * @returns {Promise<Array>}
- */
 async function getPersonCredits(id) {
     const cacheKey = String(id);
     const cached = getTimedCache(personCreditsCache, cacheKey, SESSION_DETAIL_TTL_MS);
@@ -1516,16 +1458,9 @@ async function getPersonCredits(id) {
 }
 
 // ============================================
-// BÚSQUEDA CON DEBOUNCE
+// TENDENCIAS Y DESCUBRIR
 // ============================================
 
-/**
- * Obtiene tendencias actuales (series, películas o mixtas) desde TMDB
- * @param {string|number} [typeOrLimit='all'] - 'tv', 'movie', 'all' o límite numérico heredado
- * @param {number|Object} [limitOrOptions=10] - Máximo de resultados (default: 10) u opciones
- * @param {Object} [maybeOptions] - Opciones ({ signal })
- * @returns {Promise<Array>} Lista normalizada de tendencias
- */
 async function getTrendingSuggestions(typeOrLimit = 'all', limitOrOptions = 10, maybeOptions = {}) {
     let mediaType = 'all';
     let rawLimit = 10;
@@ -1601,7 +1536,14 @@ async function getGenres(mediaType = 'tv', options = {}) {
         const response = await fetchTMDB(`/genre/${type}/list`, {}, options);
         const list = (Array.isArray(response?.genres) ? response.genres : [])
             .filter(g => g && Number(g.id) > 0 && g.name)
-            .map(g => ({ id: Number(g.id), name: String(g.name).trim() }));
+            .map(g => {
+                const id = Number(g.id);
+                const translated = TMDB_SPANISH_GENRES[id]
+                    || TMDB_SPANISH_GENRES[String(g.name).trim().toLowerCase()]
+                    || String(g.name).trim();
+                return { id, name: translated };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name, 'es'));
         setTimedCache(genresCache, type, list, 10);
         return list;
     } catch (error) {
@@ -1655,11 +1597,26 @@ async function discoverMedia(mediaType = 'tv', filters = {}, options = {}) {
     const type = mediaType === 'movie' ? 'movie' : 'tv';
     const country = String(filters.watchRegion || getPreferredProviderCountryCode() || 'ES').trim().toUpperCase();
     const page = Math.max(1, Math.min(20, Number(filters.page) || 1));
+    let sortBy = 'popularity.desc';
     const params = {
         page,
         include_adult: false,
-        sort_by: filters.sortBy || 'popularity.desc',
     };
+    if (filters.sortBy === 'rating' || filters.sort === 'rating') {
+        sortBy = 'vote_average.desc';
+        params['vote_count.gte'] = 40;
+    } else if (filters.sortBy === 'recent' || filters.sort === 'recent') {
+        sortBy = type === 'tv' ? 'first_air_date.desc' : 'primary_release_date.desc';
+        const todayIso = new Date().toISOString().slice(0, 10);
+        if (type === 'tv') {
+            params['first_air_date.lte'] = todayIso;
+        } else {
+            params['primary_release_date.lte'] = todayIso;
+        }
+    } else if (filters.sortBy && filters.sortBy !== 'popularity') {
+        sortBy = filters.sortBy;
+    }
+    params.sort_by = sortBy;
     if (filters.genreId) {
         params.with_genres = String(filters.genreId);
     }
@@ -1707,9 +1664,6 @@ async function discoverMedia(mediaType = 'tv', filters = {}, options = {}) {
     }
 }
 
-/**
- * Cancela cualquier búsqueda pendiente o en curso en Explorar.
- */
 function cancelSearchDebounce() {
     if (searchTimeout) {
         clearTimeout(searchTimeout);
@@ -1721,13 +1675,6 @@ function cancelSearchDebounce() {
     }
 }
 
-/**
- * Realiza una búsqueda con debounce para evitar demasiadas peticiones
- * y cancela búsquedas anteriores en curso mediante AbortController.
- * @param {string} query - Término de búsqueda
- * @param {Function} callback - Función a ejecutar con los resultados
- * @param {number} delay - Retraso en ms (default: 300)
- */
 function searchWithDebounce(query, callback, delay = 300) {
     cancelSearchDebounce();
 
@@ -1757,11 +1704,14 @@ function searchWithDebounce(query, callback, delay = 300) {
 }
 
 // ============================================
-// EXPORTACIONES
+// EXPORTACIONES (ES Module + Compatibilidad global)
 // ============================================
 
-// Hacer funciones disponibles globalmente
-window.TMDBService = {
+function getCachedSeasonDetails(tvId, seasonNumber) {
+    return seasonDetailsCache.get(`${tvId}:${seasonNumber}`) || null;
+}
+
+const TMDBService = {
     searchMulti,
     searchMovies,
     searchTV,
@@ -1775,6 +1725,7 @@ window.TMDBService = {
     getTVDetails,
     getTVShowMeta,
     getSeasonDetails,
+    getCachedSeasonDetails,
     getSeasonsBatch,
     clearSeasonDetailsCache,
     findByExternalId,
@@ -1796,39 +1747,85 @@ window.TMDBService = {
     searchWithDebounce,
 };
 
-window.searchMulti = searchMulti;
-window.searchMovies = searchMovies;
-window.searchTV = searchTV;
-window.getTrendingSuggestions = getTrendingSuggestions;
-window.getGenres = getGenres;
-window.getWatchProviderDirectory = getWatchProviderDirectory;
-window.resolveSubscriptionProviderIds = resolveSubscriptionProviderIds;
-window.discoverMedia = discoverMedia;
-window.hasTmdbConfig = hasTmdbConfig;
-window.getMovieDetails = getMovieDetails;
-window.getMovieFilterMeta = getMovieFilterMeta;
-window.getTVDetails = getTVDetails;
-window.getTVShowMeta = getTVShowMeta;
-window.getSeasonDetails = getSeasonDetails;
-window.getSeasonsBatch = getSeasonsBatch;
-window.seasonPayloadHasRatings = seasonPayloadHasRatings;
-window.clearSeasonDetailsCache = clearSeasonDetailsCache;
-window.findByExternalId = findByExternalId;
-window.findMovieByTitleYear = findMovieByTitleYear;
-window.findTVByTitleYear = findTVByTitleYear;
-window.getImageUrl = getImageUrl;
-window.normalizeMovieData = normalizeMovieData;
-window.normalizeTVData = normalizeTVData;
-window.normalizeSearchResult = normalizeSearchResult;
-window.getWatchProviders = getWatchProviders;
-window.getMovieRegionalReleaseDate = getMovieRegionalReleaseDate;
-window.extractRegionalReleaseDate = extractRegionalReleaseDate;
-window.getCollectionDetails = getCollectionDetails;
-window.clearWatchProvidersCache = clearWatchProvidersCache;
-window.getTitleVideos = getTitleVideos;
-window.getPersonDetails = getPersonDetails;
-window.getPersonCredits = getPersonCredits;
-window.cancelSearchDebounce = cancelSearchDebounce;
-window.searchWithDebounce = searchWithDebounce;
+if (typeof window !== 'undefined') {
+    window.TMDBService = TMDBService;
+    window.searchMulti = searchMulti;
+    window.searchMovies = searchMovies;
+    window.searchTV = searchTV;
+    window.getTrendingSuggestions = getTrendingSuggestions;
+    window.getGenres = getGenres;
+    window.getWatchProviderDirectory = getWatchProviderDirectory;
+    window.resolveSubscriptionProviderIds = resolveSubscriptionProviderIds;
+    window.discoverMedia = discoverMedia;
+    window.hasTmdbConfig = hasTmdbConfig;
+    window.getMovieDetails = getMovieDetails;
+    window.getMovieFilterMeta = getMovieFilterMeta;
+    window.getTVDetails = getTVDetails;
+    window.getTVShowMeta = getTVShowMeta;
+    window.getSeasonDetails = getSeasonDetails;
+    window.getCachedSeasonDetails = getCachedSeasonDetails;
+    window.getSeasonsBatch = getSeasonsBatch;
+    window.seasonPayloadHasRatings = seasonPayloadHasRatings;
+    window.clearSeasonDetailsCache = clearSeasonDetailsCache;
+    window.findByExternalId = findByExternalId;
+    window.findMovieByTitleYear = findMovieByTitleYear;
+    window.findTVByTitleYear = findTVByTitleYear;
+    window.getImageUrl = getImageUrl;
+    window.normalizeMovieData = normalizeMovieData;
+    window.normalizeTVData = normalizeTVData;
+    window.normalizeSearchResult = normalizeSearchResult;
+    window.getWatchProviders = getWatchProviders;
+    window.getMovieRegionalReleaseDate = getMovieRegionalReleaseDate;
+    window.extractRegionalReleaseDate = extractRegionalReleaseDate;
+    window.getCollectionDetails = getCollectionDetails;
+    window.clearWatchProvidersCache = clearWatchProvidersCache;
+    window.getTitleVideos = getTitleVideos;
+    window.getPersonDetails = getPersonDetails;
+    window.getPersonCredits = getPersonCredits;
+    window.cancelSearchDebounce = cancelSearchDebounce;
+    window.searchWithDebounce = searchWithDebounce;
+}
 
-console.log('[TMDB] tmdb-service.js cargado');
+export {
+    TMDBService,
+    hasTmdbConfig,
+    getTmdbApiKey,
+    isTmdbProxyEnabled,
+    fetchTMDB,
+    searchMulti,
+    searchMovies,
+    searchTV,
+    getTrendingSuggestions,
+    getGenres,
+    getWatchProviderDirectory,
+    resolveSubscriptionProviderIds,
+    discoverMedia,
+    getMovieDetails,
+    getMovieFilterMeta,
+    getTVDetails,
+    getTVShowMeta,
+    getSeasonDetails,
+    getCachedSeasonDetails,
+    getSeasonsBatch,
+    seasonPayloadHasRatings,
+    clearSeasonDetailsCache,
+    findByExternalId,
+    findMovieByTitleYear,
+    findTVByTitleYear,
+    getImageUrl,
+    normalizeMovieData,
+    normalizeTVData,
+    normalizeSearchResult,
+    extractWatchProvidersFromResponse,
+    getWatchProviders,
+    getMovieRegionalReleaseDate,
+    extractRegionalReleaseDate,
+    getCollectionDetails,
+    clearWatchProvidersCache,
+    resetTmdbCachesForTests,
+    getTitleVideos,
+    getPersonDetails,
+    getPersonCredits,
+    cancelSearchDebounce,
+    searchWithDebounce,
+};

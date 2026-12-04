@@ -6,8 +6,8 @@
  * - APIs externas: red directa
  */
 
-const STATIC_CACHE = 'seenit-static-v0.119';
-const DYNAMIC_CACHE = 'seenit-dynamic-v0.119';
+const STATIC_CACHE = 'seenit-static-v0.121';
+const DYNAMIC_CACHE = 'seenit-dynamic-v0.121';
 
 const STATIC_FILES = [
     './',
@@ -16,15 +16,23 @@ const STATIC_FILES = [
     './styles.css',
     './i18n.js',
     './src/main.js',
+    './src/app/runtime.js',
+    './src/app/incremental-grid.js',
+    './src/app/focus-manager.js',
+    './src/app/skeletons.js',
     './src/core/normalizers.js',
+    './src/core/detail-meta.js',
     './src/core/merge.js',
     './src/core/progress.js',
     './src/core/episode-chart.js',
     './src/core/migration-parsers.js',
+    './src/features/gamification.js',
+    './src/features/wrapped.js',
+    './src/features/episode-chart.js',
     './app.js',
     './migration-service.js',
-    './drive-service.js',
-    './tmdb-service.js',
+    './src/services/drive.js',
+    './src/services/tmdb.js',
     './icons/icon.svg',
     './icons/icon-192.png',
     './icons/icon-512.png',

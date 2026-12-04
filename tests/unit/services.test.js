@@ -1,0 +1,289 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    discoverMedia,
+    extractWatchProvidersFromResponse,
+    fetchTMDB,
+    getGenres,
+    getWatchProviders,
+    hasTmdbConfig,
+    normalizeMovieData,
+    normalizeTVData,
+    resetTmdbCachesForTests,
+} from '../../src/services/tmdb.js';
+import {
+    ensureValidAccessToken,
+    formatDriveError,
+    hasGoogleConfig,
+    isAuthenticated,
+    persistDriveToken,
+    resetDriveStateForTests,
+    restoreAccessToken,
+} from '../../src/services/drive.js';
+
+function createMemoryStorage() {
+    const store = new Map();
+    return {
+        getItem: (key) => (store.has(key) ? store.get(key) : null),
+        setItem: (key, value) => store.set(key, String(value)),
+        removeItem: (key) => store.delete(key),
+        clear: () => store.clear(),
+    };
+}
+
+describe('TMDB ES module service', () => {
+    beforeEach(() => {
+        resetTmdbCachesForTests();
+        delete globalThis.CONFIG_TMDB_PROXY;
+        delete globalThis.CONFIG_TMDB_CONFIGURED;
+        delete globalThis.CONFIG_TMDB_API_KEY;
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        delete globalThis.CONFIG_TMDB_PROXY;
+        delete globalThis.CONFIG_TMDB_CONFIGURED;
+        delete globalThis.CONFIG_TMDB_API_KEY;
+    });
+
+    it('validates proxy and API key config without placeholder false positives', () => {
+        expect(hasTmdbConfig()).toBe(false);
+
+        globalThis.CONFIG_TMDB_API_KEY = 'tu_api_key_aqui';
+        expect(hasTmdbConfig()).toBe(false);
+
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        expect(hasTmdbConfig()).toBe(true);
+
+        delete globalThis.CONFIG_TMDB_API_KEY;
+        globalThis.CONFIG_TMDB_PROXY = true;
+        globalThis.CONFIG_TMDB_CONFIGURED = false;
+        expect(hasTmdbConfig()).toBe(false);
+
+        globalThis.CONFIG_TMDB_CONFIGURED = true;
+        expect(hasTmdbConfig()).toBe(true);
+    });
+
+    it('deduplicates identical concurrent requests and rejects cleanly when config is missing', async () => {
+        await expect(fetchTMDB('/movie/10')).rejects.toThrow('CONFIG_TMDB_MISSING');
+
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        let resolveFetch;
+        const fetchMock = vi.fn(() => new Promise((resolve) => {
+            resolveFetch = () => resolve({
+                ok: true,
+                status: 200,
+                json: async () => ({ id: 10, title: 'Dune' }),
+            });
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const p1 = fetchTMDB('/movie/10', { language: 'es-ES' });
+        const p2 = fetchTMDB('/movie/10', { language: 'es-ES' });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        resolveFetch();
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(r1).toEqual({ id: 10, title: 'Dune' });
+        expect(r2).toEqual({ id: 10, title: 'Dune' });
+    });
+
+    it('retries once on 429 rate limit and caches discoverMedia responses', async () => {
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 429,
+                statusText: 'Too Many Requests',
+                headers: new Headers({ 'retry-after': '0' }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    page: 1,
+                    total_results: 1,
+                    results: [{ id: 550, title: 'Fight Club', release_date: '1999-10-15', vote_average: 8.4 }],
+                }),
+            });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const first = await discoverMedia('movie', { genreId: 18, minRating: 8, limit: 10 });
+        const second = await discoverMedia('movie', { genreId: 18, minRating: 8, limit: 10 });
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(first.results).toHaveLength(1);
+        expect(first.results[0]).toMatchObject({ id_tmdb: 550, tipo: 'movie', titulo: 'Fight Club' });
+        expect(second).toBe(first);
+    });
+
+    it('translates TMDB genres to Spanish and applies rating/recent discover sort criteria', async () => {
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        const fetchMock = vi.fn(async (url) => {
+            if (String(url).includes('/genre/tv/list')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        genres: [
+                            { id: 10765, name: 'Sci-Fi & Fantasy' },
+                            { id: 10759, name: 'Action & Adventure' },
+                        ],
+                    }),
+                };
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ page: 1, total_results: 0, results: [] }),
+            };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const genres = await getGenres('tv');
+        expect(genres).toEqual([
+            { id: 10759, name: 'Acción y Aventura' },
+            { id: 10765, name: 'Ciencia ficción y Fantasía' },
+        ]);
+
+        await discoverMedia('tv', { sortBy: 'rating' });
+        await discoverMedia('movie', { sortBy: 'recent' });
+
+        const calledUrls = fetchMock.mock.calls.map(([url]) => String(url));
+        const ratingCall = calledUrls.find(u => u.includes('/discover/tv'));
+        const recentCall = calledUrls.find(u => u.includes('/discover/movie'));
+        expect(ratingCall).toContain('sort_by=vote_average.desc');
+        expect(ratingCall).toContain('vote_count.gte=40');
+        expect(recentCall).toContain('sort_by=primary_release_date.desc');
+        expect(recentCall).toContain('primary_release_date.lte=');
+    });
+
+    it('normalizes movie and TV payloads with regional dates and episode runtimes', () => {
+        vi.stubGlobal('getPreferredProviderCountry', () => 'ES');
+        const movie = normalizeMovieData({
+            id: 1,
+            title: 'Blade Runner',
+            original_title: 'Blade Runner',
+            release_date: '1982-06-25',
+            release_dates: {
+                results: [
+                    { iso_3166_1: 'ES', release_dates: [{ type: 3, release_date: '1982-08-21T00:00:00.000Z' }] },
+                ],
+            },
+            genres: [{ id: 878, name: 'Ciencia ficción' }],
+            production_countries: [{ iso_3166_1: 'US' }],
+            vote_average: 8.1,
+            vote_count: 14000,
+            runtime: 117,
+        });
+        expect(movie.fecha_estreno).toBe('1982-08-21');
+        expect(movie.paises).toEqual(['US']);
+
+        const show = normalizeTVData({
+            id: 2,
+            name: 'Severance',
+            original_name: 'Severance',
+            first_air_date: '2022-02-18',
+            episode_run_time: [40, 50],
+            number_of_seasons: 2,
+            seasons: [
+                { season_number: 0, name: 'Specials', episode_count: 1 },
+                { season_number: 1, name: 'Season 1', episode_count: 9 },
+            ],
+            status: 'Returning Series',
+        });
+        expect(show.episode_run_time).toBe(45);
+        expect(show.temporadas[0]).toMatchObject({ numero: 0, nombre: 'Especiales', especial: true });
+        expect(show.capitulos_vistos).toEqual([]);
+    });
+
+    it('preserves streaming, rent, and buy categories when extracting TMDB watch providers', async () => {
+        vi.stubGlobal('getPreferredProviderCountry', () => 'ES');
+        const payload = {
+            results: {
+                ES: {
+                    flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
+                    free: [{ provider_id: 541, provider_name: 'RTVE Play', logo_path: '/rtve.png' }],
+                    rent: [
+                        { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' },
+                        { provider_id: 3, provider_name: 'Google Play Movies', logo_path: '/gp.png' },
+                    ],
+                    buy: [
+                        { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' },
+                        { provider_id: 10, provider_name: 'Amazon Video', logo_path: '/amz.png' },
+                    ],
+                },
+            },
+        };
+
+        const extracted = extractWatchProvidersFromResponse(payload, 'ES');
+        expect(extracted).toEqual([
+            { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+            { provider_id: 541, provider_name: 'RTVE Play', logo_path: '/rtve.png', types: ['flatrate'] },
+            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+            { provider_id: 3, provider_name: 'Google Play Movies', logo_path: '/gp.png', types: ['rent'] },
+            { provider_id: 10, provider_name: 'Amazon Video', logo_path: '/amz.png', types: ['buy'] },
+        ]);
+
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => payload,
+        })));
+        const fetched = await getWatchProviders('movie', 777);
+        expect(fetched).toEqual(extracted);
+    });
+});
+
+describe('Drive ES module service', () => {
+    beforeEach(() => {
+        resetDriveStateForTests();
+        vi.stubGlobal('localStorage', createMemoryStorage());
+        delete globalThis.CONFIG_GOOGLE_CLIENT_ID;
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        resetDriveStateForTests();
+        delete globalThis.CONFIG_GOOGLE_CLIENT_ID;
+    });
+
+    it('detects valid Google client ID config and formats nested errors', () => {
+        expect(hasGoogleConfig()).toBe(false);
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = 'tu_client_id_placeholder';
+        expect(hasGoogleConfig()).toBe(false);
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+        expect(hasGoogleConfig()).toBe(true);
+
+        expect(formatDriveError({ result: { error: { code: 401, message: 'Invalid Credentials' } } }))
+            .toBe('Invalid Credentials (401)');
+        expect(formatDriveError({ type: 'popup_closed' })).toBe('popup_closed');
+    });
+
+    it('restores fresh persisted token and discards expired token without triggering popup', async () => {
+        persistDriveToken('fresh-tok', 3600);
+        resetDriveStateForTests();
+
+        await restoreAccessToken();
+        expect(isAuthenticated()).toBe(true);
+
+        // Guardar token casi expirado (< 60s de margen) y comprobar que se limpia al restaurar
+        localStorage.setItem('seenit_drive_token', JSON.stringify({
+            accessToken: 'stale-tok',
+            expiresAt: Date.now() + 15000,
+        }));
+        resetDriveStateForTests();
+        await restoreAccessToken();
+        expect(isAuthenticated()).toBe(false);
+        expect(localStorage.getItem('seenit_drive_token')).toBeNull();
+    });
+
+    it('throws USER_ACTIVATION_REQUIRED when background sync hits expired token without user gesture', async () => {
+        vi.stubGlobal('navigator', { userActivation: { isActive: false } });
+        await expect(ensureValidAccessToken({ interactive: false })).rejects.toMatchObject({
+            code: 'USER_ACTIVATION_REQUIRED',
+        });
+    });
+});

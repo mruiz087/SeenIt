@@ -60,12 +60,27 @@ import {
     getShowProgressInfo,
     needsProfileStatusReconcile,
 } from './src/core/progress.js';
+import { formatChartVotes } from './src/core/episode-chart.js';
+import { registerAppRuntime } from './src/app/runtime.js';
+import { renderIncrementalGrid } from './src/app/incremental-grid.js';
 import {
-    getChartSeasonsForShow as getChartSeasonsForShowCore,
-    buildEpisodeChartDataset as buildEpisodeChartDatasetCore,
-    buildMonotoneCurvePath,
-    formatChartVotes,
-} from './src/core/episode-chart.js';
+    initModalFocusManager,
+    activateModalFocus,
+    deactivateModalFocus,
+    KNOWN_MODAL_IDS,
+} from './src/app/focus-manager.js';
+import {
+    renderEpisodeRowsSkeleton,
+    renderExploreTrendingSkeleton,
+    renderExploreRowsSkeleton,
+    renderDetailInfoSkeleton,
+    renderDetailEpisodesSkeleton,
+} from './src/app/skeletons.js';
+import {
+    renderDetailGenreTagsMarkup,
+    renderDetailReleaseDateMarkup,
+    translateGenreToSpanish,
+} from './src/core/detail-meta.js';
 
 // ============================================
 // ESTADO GLOBAL
@@ -112,9 +127,10 @@ const AppState = {
     lastSearchResults: [],
     exploreTrendingTab: 'tv',
     trendingCache: { tv: [], movie: [] },
-    exploreFilters: { genre: '', subsOnly: false, year: '', minRating: '' },
+    exploreFilters: { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' },
     exploreFiltersOpen: false,
     exploreGenresCache: { tv: null, movie: null },
+    exploreProvidersCache: { tv: null, movie: null },
     selectedItem: null,
     selectedEpisode: null,
     selectedPerson: null,
@@ -315,6 +331,7 @@ async function initApp() {
         AppState.driveUserId = storedUser.id;
     }
     loadPendingDriveSync(AppState.driveUserId);
+    syncRuntimeBridge();
     loadLocalData();
     await loadLocalDataAsync(AppState.driveUserId);
     setupEventListeners();
@@ -485,6 +502,7 @@ async function enterAppAfterDrive() {
             .then(() => scheduleNotifSyncToSw({ checkNow: true }))
             .catch(() => {});
         scheduleCollectibleMetaHydration();
+        prefetchIdleModules();
     });
 }
 
@@ -501,6 +519,10 @@ function continueWithoutDrive() {
     setTimeout(() => {
         void syncNotificationsScheduleToSw({ checkNow: true });
     }, 900);
+    const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1200));
+    idle(() => {
+        prefetchIdleModules();
+    });
     showToast('Modo local activado (sin sincronización en nube)', 'info');
 }
 
@@ -1260,6 +1282,7 @@ function getEpisodeCheckCellHtml(watchCount, defaultIcon = UI_ICONS.check) {
 function resolveWatchedEpisodeModal(choice = 'cancel') {
     const modal = document.getElementById('episode-rewatch-modal');
     if (modal) modal.classList.add('hidden');
+    deactivateModalFocus('episode-rewatch-modal');
     const resolver = activeWatchedEpisodeResolve;
     activeWatchedEpisodeResolve = null;
     if (typeof resolver === 'function') {
@@ -1302,14 +1325,11 @@ function showWatchedEpisodeActionModal(show, episode) {
 
     return new Promise((resolve) => {
         activeWatchedEpisodeResolve = resolve;
-        modal.onkeydown = (e) => {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                resolveWatchedEpisodeModal('cancel');
-            }
-        };
         modal.classList.remove('hidden');
-        requestAnimationFrame(() => repeatBtn.focus());
+        activateModalFocus('episode-rewatch-modal', {
+            initialFocusEl: repeatBtn,
+            onClose: () => resolveWatchedEpisodeModal('cancel'),
+        });
     });
 }
 
@@ -1938,7 +1958,8 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
                 await openDetail(mediaType, mediaId);
             }
             if (mediaType === 'tv') {
-                switchDetailTab(parts[2] === 'episodes' ? 'episodes' : 'info');
+                const canShowEpisodes = isItemAlreadyAdded('tv', mediaId);
+                switchDetailTab(canShowEpisodes && parts[2] === 'episodes' ? 'episodes' : 'info');
             }
             return;
         }
@@ -1980,7 +2001,7 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
                 document.getElementById(`movies-subtab-${sub}`)?.classList.add('is-active');
                 document.querySelectorAll('#content-movies .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
                 document.getElementById(`movies-subtab-content-${sub}`)?.classList.remove('hidden');
-                switchTab('movies', { skipHashSync: true });
+                switchTab('movies', { skipHashSync: true, preserveSubTab: true });
             } else {
                 switchMoviesSubTab(sub);
             }
@@ -2002,7 +2023,7 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
                 document.getElementById('profile-movies-content')?.classList.toggle('hidden', pTab !== 'movies');
                 document.getElementById('profile-picker-content')?.classList.toggle('hidden', pTab !== 'picker');
                 document.getElementById('profile-achievements-content')?.classList.toggle('hidden', pTab !== 'achievements');
-                switchTab('profile', { skipHashSync: true });
+                switchTab('profile', { skipHashSync: true, preserveSubTab: true });
             } else {
                 switchProfileTab(pTab);
             }
@@ -2013,7 +2034,7 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
             const sTab = ['general', 'guide', 'legal'].includes(parts[1]) ? parts[1] : 'general';
             syncSettingsSubTabDom(sTab);
             if (AppState.currentTab !== 'settings') {
-                switchTab('settings', { skipHashSync: true });
+                switchTab('settings', { skipHashSync: true, preserveSubTab: true });
             } else {
                 switchSettingsSubTab(sTab);
             }
@@ -2028,7 +2049,7 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
                 document.getElementById(`series-subtab-${sub}`)?.classList.add('is-active');
                 document.querySelectorAll('#content-series .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
                 document.getElementById(`subtab-content-${sub}`)?.classList.remove('hidden');
-                switchTab('series', { skipHashSync: true });
+                switchTab('series', { skipHashSync: true, preserveSubTab: true });
             } else {
                 switchSubTab(sub);
             }
@@ -2062,6 +2083,61 @@ async function openInitialRouteAfterBoot() {
 }
 
 /**
+ * Cierra todos los modales abiertos de la aplicación y restaura el estado
+ */
+function closeAllOpenModals() {
+    if (typeof closeModal === 'function' && !document.getElementById('detail-modal')?.classList.contains('hidden')) {
+        closeModal();
+    }
+    if (typeof closeEpisodeModal === 'function' && !document.getElementById('episode-modal')?.classList.contains('hidden')) {
+        closeEpisodeModal();
+    }
+    if (typeof closePersonModal === 'function' && !document.getElementById('person-modal')?.classList.contains('hidden')) {
+        closePersonModal();
+    }
+    if (typeof closeListModal === 'function' && !document.getElementById('list-modal')?.classList.contains('hidden')) {
+        closeListModal();
+    }
+    if (typeof closeListPicker === 'function' && !document.getElementById('list-picker-modal')?.classList.contains('hidden')) {
+        closeListPicker();
+    }
+    if (typeof closeCollectibleModal === 'function' && !document.getElementById('collectible-modal')?.classList.contains('hidden')) {
+        closeCollectibleModal();
+    }
+    if (typeof closeWrappedModal === 'function' && !document.getElementById('wrapped-modal')?.classList.contains('hidden')) {
+        closeWrappedModal();
+    }
+    if (!document.getElementById('universal-import-modal')?.classList.contains('hidden')) {
+        if (typeof window.closeUniversalImportModal === 'function') window.closeUniversalImportModal();
+        else if (typeof closeUniversalImportModal === 'function') closeUniversalImportModal();
+        else document.getElementById('universal-import-modal')?.classList.add('hidden');
+    }
+    if (!document.getElementById('universal-export-modal')?.classList.contains('hidden')) {
+        if (typeof window.closeUniversalExportModal === 'function') window.closeUniversalExportModal();
+        else if (typeof closeUniversalExportModal === 'function') closeUniversalExportModal();
+        else document.getElementById('universal-export-modal')?.classList.add('hidden');
+    }
+    if (typeof closeSelectorWinnerModal === 'function' && !document.getElementById('selector-winner-modal')?.classList.contains('hidden')) {
+        closeSelectorWinnerModal();
+    }
+    if (typeof resolveAppDialog === 'function' && !document.getElementById('app-dialog-modal')?.classList.contains('hidden')) {
+        resolveAppDialog(null);
+    }
+    if (typeof resolveWatchedEpisodeModal === 'function' && !document.getElementById('episode-rewatch-modal')?.classList.contains('hidden')) {
+        resolveWatchedEpisodeModal('cancel');
+    }
+    if (Array.isArray(KNOWN_MODAL_IDS)) {
+        for (const id of KNOWN_MODAL_IDS) {
+            const el = document.getElementById(id);
+            if (el && !el.classList.contains('hidden')) {
+                el.classList.add('hidden');
+                deactivateModalFocus(id, { restoreFocus: false });
+            }
+        }
+    }
+}
+
+/**
  * Cambia entre pestañas
  * @param {string} tab - Nombre de la pestaña
  */
@@ -2071,21 +2147,7 @@ function switchTab(tab, options = {}) {
         isApplyingHashRoute = true;
     }
     try {
-        if (!document.getElementById('detail-modal')?.classList.contains('hidden')) {
-            closeModal();
-        }
-        if (!document.getElementById('episode-modal')?.classList.contains('hidden')) {
-            closeEpisodeModal();
-        }
-        if (!document.getElementById('person-modal')?.classList.contains('hidden')) {
-            closePersonModal();
-        }
-        if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) {
-            closeCollectibleModal();
-        }
-        if (!document.getElementById('list-modal')?.classList.contains('hidden')) {
-            closeListModal();
-        }
+        closeAllOpenModals();
     } finally {
         isApplyingHashRoute = prevApplying;
     }
@@ -2093,10 +2155,35 @@ function switchTab(tab, options = {}) {
     AppState.currentTab = tab;
 
     if (tab === 'series') {
+        if (!options.preserveSubTab) {
+            AppState.currentSubTab = 'pending-list';
+            document.querySelectorAll('#content-series .tvst-subnav-tab').forEach(btn => btn.classList.remove('is-active'));
+            document.getElementById('series-subtab-pending-list')?.classList.add('is-active');
+            document.querySelectorAll('#content-series .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
+            document.getElementById('subtab-content-pending-list')?.classList.remove('hidden');
+        }
+
         // Al entrar: historial oculto; la vista arranca en «Ver a continuación»
         AppState.timelineHistoryVisible['pending-list'] = 0;
         AppState.timelineHistoryVisible['upcoming'] = 4;
         window.__seenitHistoryLoadReady = false;
+    } else if (tab === 'movies' && !options.preserveSubTab) {
+        AppState.currentMoviesSubTab = 'pending-list';
+        document.querySelectorAll('#content-movies .tvst-subnav-tab').forEach(btn => btn.classList.remove('is-active'));
+        document.getElementById('movies-subtab-pending-list')?.classList.add('is-active');
+        document.querySelectorAll('#content-movies .tvst-tab-panel').forEach(el => el.classList.add('hidden'));
+        document.getElementById('movies-subtab-content-pending-list')?.classList.remove('hidden');
+    } else if (tab === 'profile' && !options.preserveSubTab) {
+        AppState.currentProfileTab = 'series';
+        document.querySelectorAll('.tvst-profile-tab').forEach(btn => btn.classList.remove('is-active'));
+        document.getElementById('profile-tab-series')?.classList.add('is-active');
+        document.getElementById('profile-series-content')?.classList.remove('hidden');
+        document.getElementById('profile-movies-content')?.classList.add('hidden');
+        document.getElementById('profile-picker-content')?.classList.add('hidden');
+        document.getElementById('profile-achievements-content')?.classList.add('hidden');
+    } else if (tab === 'settings' && !options.preserveSubTab) {
+        AppState.currentSettingsSubTab = 'general';
+        syncSettingsSubTabDom('general');
     }
 
     document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
@@ -2115,8 +2202,11 @@ function switchTab(tab, options = {}) {
 
     Promise.resolve(renderCurrentView()).finally(() => {
         scheduleSyncMobileChromeHeights();
-        if (tab === 'profile' || tab === 'explore' || tab === 'movies' || tab === 'settings') {
+        if (tab === 'profile' || tab === 'explore' || tab === 'movies') {
             setScrollTop(0, 'auto');
+        } else if (tab === 'settings') {
+            setScrollTop(0, 'auto');
+            document.getElementById('content-settings')?.scrollTo?.({ top: 0, behavior: 'auto' });
         } else if (tab === 'series' && AppState.currentSubTab === 'pending-list') {
             resetPendingListScroll();
         }
@@ -2306,7 +2396,10 @@ function renderMoviePosterGrid(movies, { showCountdown = false, showWatchToggle 
             actionOnClick: "switchTab('explore')",
         });
     }
+    return renderMoviePosterCardsMarkup(movies, { showCountdown, showWatchToggle });
+}
 
+function renderMoviePosterCardsMarkup(movies, { showCountdown = false, showWatchToggle = false } = {}) {
     const prefs = getPreferences();
     const showTitles = Boolean(prefs.showMoviePosterTitles);
     const showRatings = Boolean(prefs.showMoviePosterRatings);
@@ -2523,6 +2616,21 @@ function sortMoviesPendingList(items, mode = AppState.moviesPendingSort || 'name
     return list.sort(byName);
 }
 
+const WATCH_PROVIDER_TYPES = ['flatrate', 'rent', 'buy'];
+
+function extractProviderTypes(provider) {
+    if (!Array.isArray(provider?.types)) return [];
+    const normalized = [];
+    for (const rawType of provider.types) {
+        const type = String(rawType || '').trim().toLowerCase();
+        const mapped = (type === 'free' || type === 'ads') ? 'flatrate' : type;
+        if (WATCH_PROVIDER_TYPES.includes(mapped) && !normalized.includes(mapped)) {
+            normalized.push(mapped);
+        }
+    }
+    return normalized;
+}
+
 function getNormalizedDisplayProviders(rawProviders = []) {
     const byName = new Map();
     for (const provider of rawProviders || []) {
@@ -2530,21 +2638,66 @@ function getNormalizedDisplayProviders(rawProviders = []) {
         if (!canonical) continue;
         const key = canonical.toLowerCase();
         const isAdVariant = /\bwith\s*ads\b|\bads\b|\bstore\b/i.test(String(provider?.provider_name || ''));
+        const types = extractProviderTypes(provider);
         const existing = byName.get(key);
         if (!existing) {
             byName.set(key, {
                 provider_name: canonical,
                 logo_path: provider?.logo_path || null,
                 isAdVariant,
+                types: [...types],
             });
-        } else if ((!existing.logo_path && provider?.logo_path) || (existing.isAdVariant && !isAdVariant && provider?.logo_path)) {
-            existing.logo_path = provider.logo_path;
-            existing.isAdVariant = isAdVariant;
+        } else {
+            for (const type of types) {
+                if (!existing.types.includes(type)) existing.types.push(type);
+            }
+            if ((!existing.logo_path && provider?.logo_path) || (existing.isAdVariant && !isAdVariant && provider?.logo_path)) {
+                existing.logo_path = provider.logo_path;
+                existing.isAdVariant = isAdVariant;
+            }
         }
     }
+    const typeRank = (item) => {
+        if (item.types.includes('flatrate')) return 0;
+        if (item.types.includes('rent')) return 1;
+        if (item.types.includes('buy')) return 2;
+        return 3;
+    };
     return [...byName.values()]
-        .map(({ provider_name, logo_path }) => ({ provider_name, logo_path }))
-        .sort((a, b) => Number(isSubscribedProvider(b.provider_name)) - Number(isSubscribedProvider(a.provider_name)));
+        .map(({ provider_name, logo_path, types }) => ({ provider_name, logo_path, types }))
+        .sort((a, b) => {
+            const subDiff = Number(isSubscribedProvider(b.provider_name)) - Number(isSubscribedProvider(a.provider_name));
+            if (subDiff !== 0) return subDiff;
+            return typeRank(a) - typeRank(b);
+        });
+}
+
+function groupWatchProvidersByCategory(rawProviders = []) {
+    const normalized = getNormalizedDisplayProviders(rawProviders);
+    if (!normalized.length) return [];
+
+    const hasCategorized = normalized.some(p => p.types.length > 0);
+    if (!hasCategorized) {
+        return [{ key: 'legacy', label: 'Disponible en', providers: normalized }];
+    }
+
+    const categories = [
+        { key: 'flatrate', label: 'Streaming' },
+        { key: 'rent', label: 'Alquiler' },
+        { key: 'buy', label: 'Compra' },
+    ];
+    const groups = [];
+    for (const cat of categories) {
+        const items = normalized.filter(p => p.types.includes(cat.key));
+        if (items.length) {
+            groups.push({ key: cat.key, label: cat.label, providers: items });
+        }
+    }
+    const uncategorized = normalized.filter(p => p.types.length === 0);
+    if (uncategorized.length) {
+        groups.push({ key: 'other', label: 'Otros', providers: uncategorized });
+    }
+    return groups;
 }
 
 function isFeaturedProvider(name) {
@@ -3082,18 +3235,7 @@ function pickRandomPendingMovie() {
         applyMoviesPendingFilters(pending);
     }
 
-    const container = document.getElementById('movies-pending-list-container');
-    const visibleIds = container
-        ? [...container.querySelectorAll('.tvst-poster-cell[data-tmdb-id]')]
-            .map(el => Number(el.dataset.tmdbId))
-            .filter(id => Number.isFinite(id) && id > 0)
-        : [];
-    const visibleSet = new Set(visibleIds);
-    const candidates = visibleSet.size
-        ? getMoviesPendingBaseList()
-            .filter(movieMatchesPendingFilters)
-            .filter(m => visibleSet.has(Number(m.id_tmdb)))
-        : [];
+    const candidates = getMoviesPendingBaseList().filter(movieMatchesPendingFilters);
 
     if (!candidates.length) {
         showToast('No hay películas visibles con los filtros actuales', 'info');
@@ -3119,25 +3261,32 @@ function applyMoviesPendingFilters(basePending = null) {
     const filtered = sortMoviesPendingList(pending.filter(movieMatchesPendingFilters));
 
     container.className = 'tvst-poster-grid';
-    if (!pending.length) {
-        container.innerHTML = emptyState(
+    const emptyHtml = !pending.length
+        ? emptyState(
             'film',
             'No hay películas pendientes',
             {
+                grid: true,
                 subtitle: 'Añade películas desde Explorar.',
                 actionLabel: 'Explorar',
                 actionOnClick: "switchTab('explore')",
             },
-        );
-    } else if (!filtered.length) {
-        container.innerHTML = emptyState('film', 'Ninguna película con estos filtros', {
+        )
+        : emptyState('film', 'Ninguna película con estos filtros', {
+            grid: true,
             subtitle: 'Prueba a cambiar búsqueda, género, plataforma o duración.',
             actionLabel: 'Limpiar filtros',
             actionOnClick: 'resetMoviesPendingFilters()',
         });
-    } else {
-        container.innerHTML = renderMoviePosterGrid(filtered, { showWatchToggle: true });
-    }
+
+    renderIncrementalGrid({
+        key: 'movies-pending',
+        container,
+        items: filtered,
+        emptyHtml,
+        horizontal: false,
+        renderBatchHtml: (batch) => renderMoviePosterCardsMarkup(batch, { showWatchToggle: true }),
+    });
 }
 
 async function ensureMovieFilterMeta(pending) {
@@ -5216,6 +5365,7 @@ function closeSelectorWinnerModal() {
     if (modal) {
         modal.classList.add('hidden');
     }
+    deactivateModalFocus('selector-winner-modal');
     const rollBtn = document.getElementById('picker-roll-btn');
     if (rollBtn) rollBtn.disabled = false;
 }
@@ -5302,6 +5452,7 @@ function openSelectorWinnerModal(item, { isRolling = false, pop = false } = {}) 
     if (!modal || !item) return;
     renderSelectorWinnerModalContent(item, { isRolling, pop });
     modal.classList.remove('hidden');
+    activateModalFocus('selector-winner-modal');
 }
 
 function openDetailFromSelectorModal(tipo, id_tmdb) {
@@ -5762,6 +5913,7 @@ function openListModal(listId) {
     if (statusFilter) statusFilter.value = 'all';
     renderListModal();
     document.getElementById('list-modal')?.classList.remove('hidden');
+    activateModalFocus('list-modal');
     syncHashForAppState();
 }
 
@@ -5771,6 +5923,7 @@ function closeListModal() {
     document.getElementById('list-modal')?.classList.remove('is-cover-pick');
     document.getElementById('list-cover-hint')?.classList.add('hidden');
     document.getElementById('list-modal')?.classList.add('hidden');
+    deactivateModalFocus('list-modal');
     syncHashForAppState();
 }
 
@@ -6076,10 +6229,12 @@ function openListPicker() {
         <button type="button" class="tvst-list-picker-create" onclick="createListFromPicker()">+ Crear lista nueva</button>
     `;
     modal.classList.remove('hidden');
+    activateModalFocus('list-picker-modal');
 }
 
 function closeListPicker() {
     document.getElementById('list-picker-modal')?.classList.add('hidden');
+    deactivateModalFocus('list-picker-modal');
 }
 
 function toggleSelectedInList(listId) {
@@ -6138,6 +6293,7 @@ function resolveAppDialog(result) {
     const resolveFn = activeDialogResolve;
     activeDialogResolve = null;
     modal?.classList.add('hidden');
+    deactivateModalFocus('app-dialog-modal');
     if (resolveFn) resolveFn(result);
 }
 
@@ -6197,27 +6353,17 @@ function openAppDialog({
             if (e.key === 'Enter') {
                 e.preventDefault();
                 resolveAppDialog(inputEl.value);
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                resolveAppDialog(null);
-            }
-        };
-        modal.onkeydown = (e) => {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                resolveAppDialog(isPrompt || allowDismiss ? null : false);
             }
         };
 
         modal.classList.remove('hidden');
-        requestAnimationFrame(() => {
-            if (isPrompt) {
-                inputEl.focus();
-                inputEl.select();
-            } else {
-                confirmBtn.focus();
-            }
+        activateModalFocus('app-dialog-modal', {
+            initialFocusEl: isPrompt ? inputEl : confirmBtn,
+            onClose: () => resolveAppDialog(isPrompt || allowDismiss ? null : false),
         });
+        if (isPrompt) {
+            requestAnimationFrame(() => inputEl.select());
+        }
     });
 }
 
@@ -6796,13 +6942,27 @@ function paintProfileLibrary(options = {}) {
     updateMeta('profile-series-meta', filteredSeries.length, AppState.shows.length, 'series', hasSeriesFilter);
     updateMeta('profile-movies-meta', filteredMovies.length, AppState.movies.length, 'movies', hasMoviesFilter);
 
-    seriesContainer.innerHTML = renderProfileCards(filteredSeries, 'tv', {
-        filtered: hasSeriesFilter,
-        hasLibraryItems: AppState.shows.length > 0,
+    renderIncrementalGrid({
+        key: 'profile-series',
+        container: seriesContainer,
+        items: filteredSeries,
+        horizontal: !seriesExpanded,
+        emptyHtml: getProfileCardsEmptyHtml('tv', {
+            filtered: hasSeriesFilter,
+            hasLibraryItems: AppState.shows.length > 0,
+        }),
+        renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'tv'),
     });
-    moviesContainer.innerHTML = renderProfileCards(filteredMovies, 'movie', {
-        filtered: hasMoviesFilter,
-        hasLibraryItems: AppState.movies.length > 0,
+    renderIncrementalGrid({
+        key: 'profile-movies',
+        container: moviesContainer,
+        items: filteredMovies,
+        horizontal: !moviesExpanded,
+        emptyHtml: getProfileCardsEmptyHtml('movie', {
+            filtered: hasMoviesFilter,
+            hasLibraryItems: AppState.movies.length > 0,
+        }),
+        renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'movie'),
     });
 
     if (!options.onlyLibrary) {
@@ -7004,25 +7164,32 @@ async function onProfilePlatformChange(kind) {
     await renderProfileView();
 }
 
-function renderProfileCards(items, type, options = {}) {
-    if (items.length === 0) {
-        if (options.filtered && options.hasLibraryItems) {
-            const kind = type === 'tv' ? 'series' : 'movies';
-            return emptyState(type === 'tv' ? 'episodes' : 'film', 'Sin coincidencias', {
-                grid: true,
-                subtitle: 'Prueba con otro título, estado o plataforma.',
-                actionLabel: 'Limpiar filtros',
-                actionOnClick: `resetProfileFilters('${kind}')`,
-            });
-        }
-        return emptyState(type === 'tv' ? 'episodes' : 'film', 'No hay contenido en esta categoría', {
+function getProfileCardsEmptyHtml(type, options = {}) {
+    if (options.filtered && options.hasLibraryItems) {
+        const kind = type === 'tv' ? 'series' : 'movies';
+        return emptyState(type === 'tv' ? 'episodes' : 'film', 'Sin coincidencias', {
             grid: true,
-            subtitle: 'Busca títulos en Explorar y añádelos a tu biblioteca.',
-            actionLabel: 'Explorar',
-            actionOnClick: "switchTab('explore')",
+            subtitle: 'Prueba con otro título, estado o plataforma.',
+            actionLabel: 'Limpiar filtros',
+            actionOnClick: `resetProfileFilters('${kind}')`,
         });
     }
+    return emptyState(type === 'tv' ? 'episodes' : 'film', 'No hay contenido en esta categoría', {
+        grid: true,
+        subtitle: 'Busca títulos en Explorar y añádelos a tu biblioteca.',
+        actionLabel: 'Explorar',
+        actionOnClick: "switchTab('explore')",
+    });
+}
 
+function renderProfileCards(items, type, options = {}) {
+    if (items.length === 0) {
+        return getProfileCardsEmptyHtml(type, options);
+    }
+    return renderProfileCardsMarkup(items, type);
+}
+
+function renderProfileCardsMarkup(items, type) {
     const safeType = escapeHtml(type);
     return items.map(item => {
         const personalRating = item.puntuacion && item.puntuacion > 0 ? Number(item.puntuacion) : null;
@@ -7176,35 +7343,35 @@ function renderDetailInfo(item) {
         <div class="tvst-info-section">
             <h3>Descripción</h3>
             <p class="tvst-info-overview">${escapeHtml(overview)}</p>
-            ${item?.generos?.length ? `<p class="tvst-info-genres">${escapeHtml(item.generos.slice(0, 4).join(' · '))}</p>` : ''}
-            ${item?.tipo === 'movie' && item?.fecha_estreno ? (() => {
-                const parsedRelease = parseReleaseDate(String(item.fecha_estreno).slice(0, 10));
-                const formattedRelease = parsedRelease
-                    ? parsedRelease.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
-                    : String(item.fecha_estreno).slice(0, 10);
-                return `<p class="tvst-info-genres">Estreno (${escapeHtml(getPreferredProviderCountry())}): ${escapeHtml(formattedRelease)}</p>`;
-            })() : ''}
+            ${renderDetailGenreTagsMarkup(item)}
+            ${renderDetailReleaseDateMarkup(item, { defaultCountry: getPreferredProviderCountry() })}
         </div>
         ${item?.tipo === 'tv' ? `<div id="episode-ratings-chart-root">${renderEpisodeRatingsChartSection(item)}</div>` : ''}
         ${renderDetailTrailerSection(item)}
         ${(() => {
-            const displayProviders = getNormalizedDisplayProviders(providers);
-            if (!displayProviders.length) return '';
+            const providerGroups = groupWatchProvidersByCategory(providers);
+            if (!providerGroups.length) return '';
             return `
             <div class="tvst-info-section">
                 <h3>Dónde ver (${escapeHtml(getPreferredProviderCountry())})</h3>
-                <div class="tvst-providers-row">
-                    ${displayProviders.map(provider => {
-                        const logoUrl = provider.logo_path ? safeUrl(window.getImageUrl(provider.logo_path, 'w92')) : '';
-                        const subscribed = isSubscribedProvider(provider.provider_name);
-                        return `
-                        <span class="tvst-provider-chip${subscribed ? ' is-subscribed' : ''}">
-                            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="">` : ''}
-                            <span>${escapeHtml(provider.provider_name || '')}</span>
-                            ${subscribed ? '<span class="tvst-provider-chip-badge">Tuya</span>' : ''}
-                        </span>
-                    `;
-                    }).join('')}
+                <div class="tvst-providers-groups">
+                    ${providerGroups.map(group => `
+                    <div class="tvst-provider-group" data-provider-type="${escapeHtml(group.key)}">
+                        <h4 class="tvst-provider-group-label">${escapeHtml(group.label)}</h4>
+                        <div class="tvst-providers-row">
+                            ${group.providers.map(provider => {
+                                const logoUrl = provider.logo_path ? safeUrl(window.getImageUrl(provider.logo_path, 'w92')) : '';
+                                const subscribed = (group.key === 'flatrate' || group.key === 'legacy') && isSubscribedProvider(provider.provider_name);
+                                return `
+                                <span class="tvst-provider-chip${subscribed ? ' is-subscribed' : ''}">
+                                    ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="">` : ''}
+                                    <span>${escapeHtml(provider.provider_name || '')}</span>
+                                    ${subscribed ? '<span class="tvst-provider-chip-badge">Tuya</span>' : ''}
+                                </span>
+                            `;
+                            }).join('')}
+                        </div>
+                    </div>`).join('')}
                 </div>
             </div>`;
         })()}
@@ -7474,7 +7641,10 @@ function switchDetailTab(tab, options = {}) {
 
     if (!infoTab || !episodesTab || !infoPanel || !episodesPanel) return;
 
-    if (tab === 'episodes') {
+    const canShowEpisodes = AppState.selectedItem?.tipo === 'tv' && isItemAlreadyAdded('tv', AppState.selectedItem?.id_tmdb);
+    const nextTab = tab === 'episodes' && canShowEpisodes ? 'episodes' : 'info';
+
+    if (nextTab === 'episodes') {
         infoTab.classList.remove('is-active');
         episodesTab.classList.add('is-active');
         infoPanel.classList.add('hidden');
@@ -8208,7 +8378,7 @@ function renderSettings() {
                         'Efectos de celebración',
                         'Resplandor sutil al desbloquear logros o sortear un título en el Selector.',
                     )}
-                    ${renderSettingsGamificationRewardsRows()}
+                    <div id="settings-gamif-rewards-root">${renderSettingsGamificationRewardsRows()}</div>
                 ` : ''}
             </div>
         </div>
@@ -8235,7 +8405,12 @@ function setExploreFiltersBarVisible(visible) {
 
 function getActiveExploreFilterCount(filters = AppState.exploreFilters) {
     if (!filters) return 0;
-    return [filters.subsOnly, filters.genre, filters.year, filters.minRating].filter(Boolean).length;
+    const hasPlatform = Boolean(filters.platform || filters.subsOnly);
+    const hasGenre = Boolean(filters.genre);
+    const hasYear = Boolean(filters.year);
+    const hasMinRating = Boolean(filters.minRating);
+    const hasSort = Boolean(filters.sort && filters.sort !== 'popularity');
+    return [hasPlatform, hasGenre, hasYear, hasMinRating, hasSort].filter(Boolean).length;
 }
 
 function hasActiveExploreFilters(filters = AppState.exploreFilters) {
@@ -8260,6 +8435,51 @@ function initExploreYearOptions() {
     select.innerHTML = options.join('');
 }
 
+async function ensureExplorePlatformOptions(mediaType = AppState.exploreTrendingTab) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const country = getPreferredProviderCountry();
+    const cacheKey = `${type}:${country}`;
+    const select = document.getElementById('explore-filter-platform');
+    if (!select) return;
+
+    let providers = AppState.exploreProvidersCache?.[cacheKey];
+    if (!Array.isArray(providers) && typeof window.getWatchProviderDirectory === 'function') {
+        try {
+            providers = await window.getWatchProviderDirectory(type, country);
+            if (!AppState.exploreProvidersCache || typeof AppState.exploreProvidersCache !== 'object') {
+                AppState.exploreProvidersCache = { tv: null, movie: null };
+            }
+            AppState.exploreProvidersCache[cacheKey] = providers;
+        } catch (err) {
+            console.warn('[Explore] No se pudieron cargar los proveedores:', err);
+            providers = [];
+        }
+    }
+
+    const seen = new Set();
+    const list = (Array.isArray(providers) ? providers : []).filter((p) => {
+        const id = Number(p?.provider_id);
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return Boolean(p?.provider_name);
+    });
+    list.sort((a, b) => (a.provider_name || '').localeCompare(b.provider_name || '', 'es'));
+
+    const currentPlatform = String(AppState.exploreFilters?.platform || (AppState.exploreFilters?.subsOnly ? 'subs' : ''));
+    const isValid = !currentPlatform || currentPlatform === 'subs' || list.some(p => String(p.provider_id) === currentPlatform);
+    if (!isValid && AppState.exploreFilters) {
+        AppState.exploreFilters.platform = '';
+        AppState.exploreFilters.subsOnly = false;
+    }
+
+    select.innerHTML = [
+        '<option value="">Todas las plataformas</option>',
+        '<option value="subs">Mis plataformas</option>',
+        ...list.map(p => `<option value="${Number(p.provider_id)}">${escapeHtml(p.provider_name || '')}</option>`),
+    ].join('');
+    select.value = isValid ? currentPlatform : '';
+}
+
 async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab) {
     const type = mediaType === 'movie' ? 'movie' : 'tv';
     const select = document.getElementById('explore-filter-genre');
@@ -8279,7 +8499,13 @@ async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab
         }
     }
 
-    const list = Array.isArray(genres) ? genres : [];
+    const rawList = Array.isArray(genres) ? genres : [];
+    const list = rawList.map(g => ({
+        id: Number(g.id),
+        name: typeof translateGenreToSpanish === 'function' ? translateGenreToSpanish(g.name || '', g.id) : (g.name || ''),
+    }));
+    list.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
     const currentGenre = String(AppState.exploreFilters?.genre || '');
     const stillValid = !currentGenre || list.some(g => String(g.id) === currentGenre);
     if (!stillValid && AppState.exploreFilters) {
@@ -8294,17 +8520,18 @@ async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab
 }
 
 function syncExploreFilterControls() {
-    const filters = AppState.exploreFilters || { genre: '', subsOnly: false, year: '', minRating: '' };
+    const filters = AppState.exploreFilters || { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' };
     const isOpen = Boolean(AppState.exploreFiltersOpen);
     const activeCount = getActiveExploreFilterCount(filters);
     const bar = document.getElementById('explore-filters-bar');
     const panel = document.getElementById('explore-filters-panel');
     const toggleBtn = document.getElementById('explore-filters-toggle');
     const toggleLabel = document.getElementById('explore-filters-toggle-label');
-    const subsBtn = document.getElementById('explore-filter-subs');
+    const platformSel = document.getElementById('explore-filter-platform');
     const genreSel = document.getElementById('explore-filter-genre');
     const yearSel = document.getElementById('explore-filter-year');
     const ratingSel = document.getElementById('explore-filter-rating');
+    const sortSel = document.getElementById('explore-filter-sort');
     const resetBtn = document.getElementById('explore-filter-reset');
 
     if (bar) bar.classList.toggle('is-open', isOpen);
@@ -8316,9 +8543,9 @@ function syncExploreFilterControls() {
     if (toggleLabel) {
         toggleLabel.textContent = activeCount > 0 ? `Filtros · ${activeCount}` : 'Filtros';
     }
-    if (subsBtn) {
-        subsBtn.classList.toggle('is-active', Boolean(filters.subsOnly));
-        subsBtn.setAttribute('aria-pressed', filters.subsOnly ? 'true' : 'false');
+    const currentPlatformVal = filters.platform || (filters.subsOnly ? 'subs' : '');
+    if (platformSel && platformSel.value !== String(currentPlatformVal)) {
+        platformSel.value = String(currentPlatformVal);
     }
     if (genreSel && genreSel.value !== String(filters.genre || '')) {
         genreSel.value = String(filters.genre || '');
@@ -8329,20 +8556,28 @@ function syncExploreFilterControls() {
     if (ratingSel && ratingSel.value !== String(filters.minRating || '')) {
         ratingSel.value = String(filters.minRating || '');
     }
+    if (sortSel && sortSel.value !== String(filters.sort || 'popularity')) {
+        sortSel.value = String(filters.sort || 'popularity');
+    }
     if (resetBtn) {
         resetBtn.classList.toggle('hidden', activeCount === 0);
     }
 }
 
 function onExploreFilterChange() {
+    const platform = document.getElementById('explore-filter-platform')?.value || '';
     const genre = document.getElementById('explore-filter-genre')?.value || '';
     const year = document.getElementById('explore-filter-year')?.value || '';
     const minRating = document.getElementById('explore-filter-rating')?.value || '';
+    const sort = document.getElementById('explore-filter-sort')?.value || 'popularity';
     AppState.exploreFilters = {
         ...AppState.exploreFilters,
+        platform,
+        subsOnly: platform === 'subs',
         genre,
         year,
         minRating,
+        sort,
     };
     syncExploreFilterControls();
     setScrollTop(0, 'auto');
@@ -8350,9 +8585,11 @@ function onExploreFilterChange() {
 }
 
 function toggleExploreSubsFilter() {
+    const nextSubsOnly = !AppState.exploreFilters?.subsOnly;
     AppState.exploreFilters = {
         ...AppState.exploreFilters,
-        subsOnly: !AppState.exploreFilters?.subsOnly,
+        subsOnly: nextSubsOnly,
+        platform: nextSubsOnly ? 'subs' : '',
     };
     syncExploreFilterControls();
     setScrollTop(0, 'auto');
@@ -8360,7 +8597,7 @@ function toggleExploreSubsFilter() {
 }
 
 function resetExploreFilters() {
-    AppState.exploreFilters = { genre: '', subsOnly: false, year: '', minRating: '' };
+    AppState.exploreFilters = { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' };
     syncExploreFilterControls();
     setScrollTop(0, 'auto');
     void renderExplore();
@@ -8535,6 +8772,7 @@ async function renderExplore() {
     setExploreFiltersBarVisible(true);
     initExploreYearOptions();
     syncExploreFilterControls();
+    void ensureExplorePlatformOptions(mediaType).then(() => syncExploreFilterControls());
     void ensureExploreGenreOptions(mediaType).then(() => syncExploreFilterControls());
 
     const filters = AppState.exploreFilters || {};
@@ -8546,12 +8784,12 @@ async function renderExplore() {
                 <h2 class="tvst-explore-section-title">Descubrir · ${escapeHtml(typeLabel)}</h2>
                 <span class="tvst-explore-section-badge">TMDB Discover</span>
             </div>
-            ${renderSkeletonList(5, 'episodes')}
+            ${renderExploreRowsSkeleton(5)}
         `;
 
         try {
             let providerIds = [];
-            if (filters.subsOnly) {
+            if (filters.platform === 'subs' || filters.subsOnly) {
                 const subs = getPreferences().mySubscriptions || [];
                 if (!subs.length) {
                     list.className = 'tvst-search-list';
@@ -8582,6 +8820,11 @@ async function renderExplore() {
                     );
                     return;
                 }
+            } else if (filters.platform) {
+                const pid = Number(filters.platform);
+                if (pid > 0) {
+                    providerIds = [pid];
+                }
             }
 
             const payload = await window.discoverMedia(mediaType, {
@@ -8590,6 +8833,7 @@ async function renderExplore() {
                 watchRegion: getPreferredProviderCountry(),
                 year: filters.year || '',
                 minRating: filters.minRating || '',
+                sortBy: filters.sort || 'popularity',
                 limit: 20,
             });
 
@@ -8652,7 +8896,7 @@ async function renderExplore() {
             <h2 class="tvst-explore-section-title">${escapeHtml(sectionTitle)}</h2>
             <span class="tvst-explore-section-badge">Top 10 · TMDB</span>
         </div>
-        ${renderSkeletonList(5, 'episodes')}
+        ${renderExploreTrendingSkeleton({ gridCount: 6 })}
     `;
 
     try {
@@ -8916,11 +9160,12 @@ function getUpcomingSeasonNumbers(show) {
     return regular.slice(-2);
 }
 
-function invalidateOrderedEpisodesCache(tvId = null) {
+function invalidateOrderedEpisodesCache(tvId = null, options = {}) {
+    const clearSeasons = options?.clearSeasons !== false;
     if (tvId == null) {
         orderedEpisodesCache.clear();
         orderedEpisodesInflight.clear();
-        if (typeof clearSeasonDetailsCache === 'function') clearSeasonDetailsCache();
+        if (clearSeasons && typeof clearSeasonDetailsCache === 'function') clearSeasonDetailsCache();
         return;
     }
     const prefix = `${tvId}:`;
@@ -8930,7 +9175,7 @@ function invalidateOrderedEpisodesCache(tvId = null) {
     for (const key of [...orderedEpisodesInflight.keys()]) {
         if (key.startsWith(prefix)) orderedEpisodesInflight.delete(key);
     }
-    if (typeof clearSeasonDetailsCache === 'function') clearSeasonDetailsCache(tvId);
+    if (clearSeasons && typeof clearSeasonDetailsCache === 'function') clearSeasonDetailsCache(tvId);
 }
 
 async function getOrderedEpisodes(show, options = {}) {
@@ -9215,7 +9460,7 @@ async function renderEpisodes(show) {
 
     const isEpisodesTabActive = document.getElementById('detail-episodes-tab')?.classList.contains('is-active');
     episodesSection?.classList.toggle('hidden', !isEpisodesTabActive);
-    container.innerHTML = renderSkeletonList(4, 'episodes');
+    container.innerHTML = renderDetailEpisodesSkeleton(3);
 
     try {
         const ordered = await getOrderedEpisodes(show, { includeSpecials: shouldIncludeSpecials() });
@@ -10071,6 +10316,12 @@ async function openEpisodeDetail(id_tmdb, episodeId) {
 
         paintEpisodeModal();
         document.getElementById('episode-modal')?.classList.remove('hidden');
+        activateModalFocus('episode-modal');
+        const scroll = document.querySelector('#episode-modal .tvst-modal-scroll');
+        if (scroll) {
+            scroll.scrollTop = 0;
+            requestAnimationFrame(() => { scroll.scrollTop = 0; });
+        }
         syncHashForAppState();
     } catch (error) {
         console.error('[App] Error abriendo episodio:', error);
@@ -10196,6 +10447,7 @@ function navigateEpisode(delta) {
 
 function closeEpisodeModal() {
     document.getElementById('episode-modal')?.classList.add('hidden');
+    deactivateModalFocus('episode-modal');
     AppState.selectedEpisode = null;
     syncHashForAppState();
 }
@@ -10297,9 +10549,13 @@ async function openPersonDetail(personId) {
         }
 
         modal?.classList.remove('hidden');
+        activateModalFocus('person-modal');
         syncHashForAppState();
         const scroll = modal?.querySelector('.tvst-modal-scroll');
-        if (scroll) scroll.scrollTop = 0;
+        if (scroll) {
+            scroll.scrollTop = 0;
+            requestAnimationFrame(() => { scroll.scrollTop = 0; });
+        }
     } catch (error) {
         console.error('[App] Error abriendo persona:', error);
         showToast('Error al cargar el actor', 'error');
@@ -10310,6 +10566,7 @@ async function openPersonDetail(personId) {
 
 function closePersonModal() {
     document.getElementById('person-modal')?.classList.add('hidden');
+    deactivateModalFocus('person-modal');
     AppState.selectedPerson = null;
     syncHashForAppState();
 }
@@ -10319,14 +10576,72 @@ function openDetailFromPerson(tipo, id_tmdb) {
     openDetail(tipo, id_tmdb);
 }
 
+function prepareDetailModalSkeleton(type, libraryItem) {
+    const hero = document.getElementById('modal-hero');
+    const detailTabs = document.getElementById('detail-tabs');
+    const episodesTab = document.getElementById('detail-episodes-tab');
+    const episodesPanel = document.getElementById('modal-episodes');
+    const infoPanel = document.getElementById('detail-info-panel');
+    const episodesList = document.getElementById('episodes-list');
+    const addBar = document.getElementById('modal-add-bar');
+
+    if (libraryItem) {
+        hero?.classList.remove('is-skeleton');
+        updateDetailHero({ ...libraryItem, tipo: type });
+    } else {
+        if (hero) {
+            hero.classList.add('is-skeleton');
+            hero.style.backgroundImage = 'none';
+        }
+        const titleEl = document.getElementById('modal-title');
+        if (titleEl) titleEl.textContent = '';
+        const metaEl = document.getElementById('modal-hero-meta');
+        if (metaEl) metaEl.textContent = '';
+        const pctEl = document.getElementById('modal-hero-progress-label');
+        if (pctEl) pctEl.textContent = '';
+        const fillEl = document.getElementById('modal-hero-progress');
+        if (fillEl) fillEl.style.width = '0%';
+        const ratingEl = document.getElementById('modal-hero-tmdb-rating');
+        if (ratingEl) {
+            ratingEl.innerHTML = '';
+            ratingEl.classList.add('hidden');
+        }
+        document.getElementById('modal-hero-status')?.classList.add('hidden');
+        document.getElementById('modal-hero-remaining')?.classList.add('hidden');
+        document.getElementById('modal-hero-trailer-btn')?.classList.add('hidden');
+        const actionsEl = document.getElementById('modal-hero-actions');
+        if (actionsEl) actionsEl.innerHTML = '';
+        addBar?.classList.add('hidden');
+    }
+
+    const isTvAdded = type === 'tv' && Boolean(libraryItem);
+    if (detailTabs && episodesTab && episodesPanel) {
+        if (isTvAdded) {
+            detailTabs.classList.remove('hidden');
+            episodesTab.classList.remove('hidden');
+        } else {
+            detailTabs.classList.add('hidden');
+            episodesTab.classList.add('hidden');
+            episodesPanel.classList.add('hidden');
+        }
+    }
+    switchDetailTab('info', { skipHashSync: true });
+    if (infoPanel) infoPanel.innerHTML = renderDetailInfoSkeleton(type);
+    if (isTvAdded && episodesList) {
+        episodesList.innerHTML = renderDetailEpisodesSkeleton(3);
+    }
+}
+
 async function openDetail(type, id_tmdb) {
     const modal = document.getElementById('detail-modal');
     modal.classList.remove('hidden');
+    activateModalFocus('detail-modal');
+    const scrollEl = modal.querySelector('.tvst-modal-scroll');
+    if (scrollEl) scrollEl.scrollTop = 0;
     document.getElementById('modal-actions')?.classList.add('hidden');
     AppState.detailCriticaEditing = false;
     AppState.activeTrailerKey = null;
-
-    showLoading(true);
+    closeDetailMenu();
 
     try {
         const libraryItem = type === 'movie'
@@ -10340,9 +10655,14 @@ async function openDetail(type, id_tmdb) {
         const currentCountry = getPreferredProviderCountry();
         const needsCollectibleFields = !Array.isArray(item?.paises) || (type === 'movie' && item?.coleccion === undefined);
         const needsFreshDetails = !item?.overview || !item?.credits?.cast?.length || castMissingIds || !item?.recommendations?.length || !item?.backdrop || needsCollectibleFields;
-        const needsProviders = !item?.watch_providers?.length;
+        const needsProviders = !item?.watch_providers?.length
+            || item.watch_providers.some(p => !Array.isArray(p?.types) || !p.types.length);
         const needsVideos = areTrailersEnabled() && !Array.isArray(item?.videos);
         const needsReleaseDate = type === 'movie' && Boolean(libraryItem) && libraryItem.release_date_country !== currentCountry;
+
+        if (needsFreshDetails) {
+            prepareDetailModalSkeleton(type, libraryItem);
+        }
 
         const [fresh, watchProviders, fetchedVideos, fetchedRelease] = await Promise.all([
             needsFreshDetails
@@ -10371,7 +10691,10 @@ async function openDetail(type, id_tmdb) {
 
         if (watchProviders?.length) {
             item.watch_providers = watchProviders;
-            if (libraryItem) libraryItem.watch_providers = watchProviders;
+            if (libraryItem) {
+                libraryItem.watch_providers = watchProviders;
+                saveLocalData();
+            }
         }
         if (Array.isArray(fetchedVideos)) {
             item.videos = fetchedVideos;
@@ -10420,12 +10743,14 @@ async function openDetail(type, id_tmdb) {
             resetEpisodeChartState();
         }
         closeDetailMenu();
+        document.getElementById('modal-hero')?.classList.remove('is-skeleton');
 
         updateDetailHero(AppState.selectedItem);
 
         renderDetailInfo(AppState.selectedItem);
 
-        if (type === 'tv') {
+        const isTvAdded = type === 'tv' && isItemAlreadyAdded('tv', AppState.selectedItem?.id_tmdb);
+        if (isTvAdded) {
             document.getElementById('detail-tabs').classList.remove('hidden');
             document.getElementById('detail-episodes-tab').classList.remove('hidden');
             switchDetailTab('info', { skipHashSync: true });
@@ -10436,11 +10761,23 @@ async function openDetail(type, id_tmdb) {
             document.getElementById('detail-tabs').classList.add('hidden');
             document.getElementById('detail-episodes-tab').classList.add('hidden');
             document.getElementById('modal-episodes').classList.add('hidden');
+            document.getElementById('detail-info-panel')?.classList.remove('hidden');
             switchDetailTab('info', { skipHashSync: true });
+        }
+        if (scrollEl) {
+            scrollEl.scrollTop = 0;
+            requestAnimationFrame(() => { scrollEl.scrollTop = 0; });
         }
         syncHashForAppState();
     } catch (error) {
         console.error('[App] Error abriendo detalle:', error);
+        document.getElementById('modal-hero')?.classList.remove('is-skeleton');
+        const infoPanel = document.getElementById('detail-info-panel');
+        if (infoPanel && infoPanel.querySelector('.tvst-detail-skeleton')) {
+            infoPanel.innerHTML = emptyState('film', 'No se pudo cargar la ficha', {
+                subtitle: 'Comprueba tu conexión e inténtalo de nuevo.',
+            });
+        }
         showToast('Error al cargar detalles', 'error');
     } finally {
         showLoading(false);
@@ -10455,6 +10792,7 @@ function closeModal() {
     document.getElementById('modal-add-bar')?.classList.add('hidden');
     document.querySelector('.tvst-modal-scroll')?.classList.remove('has-add-bar');
     closeDetailMenu();
+    deactivateModalFocus('detail-modal');
     AppState.detailCriticaEditing = false;
     AppState.activeTrailerKey = null;
     resetEpisodeChartState();
@@ -10542,7 +10880,7 @@ function handleSearch(event) {
     const list = document.getElementById('search-results');
     if (list) {
         list.className = 'tvst-search-list';
-        list.innerHTML = renderSkeletonList(4, 'episodes');
+        list.innerHTML = renderExploreRowsSkeleton(4);
     }
 
     searchWithDebounce(query, (results) => {
@@ -10768,21 +11106,17 @@ function ensureMigrationServiceLoaded() {
     }
     if (migrationScriptLoadPromise) return migrationScriptLoadPromise;
 
-    migrationScriptLoadPromise = new Promise((resolve) => {
-        const script = document.createElement('script');
-        script.src = `migration-service.js?v=${Date.now()}`;
-        script.async = true;
-        script.onload = () => {
+    migrationScriptLoadPromise = import('./migration-service.js')
+        .then(() => {
             const loaded = Boolean(window.SeenItMigration && typeof window.SeenItMigration.openUniversalImportModal === 'function');
             if (!loaded) migrationScriptLoadPromise = null;
-            resolve(loaded);
-        };
-        script.onerror = () => {
+            return loaded;
+        })
+        .catch((err) => {
+            console.warn('[App] No se pudo cargar migration-service.js:', err);
             migrationScriptLoadPromise = null;
-            resolve(false);
-        };
-        document.head.appendChild(script);
-    });
+            return false;
+        });
     return migrationScriptLoadPromise;
 }
 
@@ -10973,20 +11307,7 @@ const UI_ICONS = {
 };
 
 function renderSkeletonList(count = 4, variant = 'episodes') {
-    const items = Array.from({ length: count }, (_, idx) => `
-        <div class="tvst-skeleton-row" aria-hidden="true">
-            <div class="tvst-skeleton-poster"></div>
-            <div class="tvst-skeleton-lines">
-                <span class="tvst-skeleton-line is-sm" style="width:${idx % 2 === 0 ? '42%' : '34%'}"></span>
-                <span class="tvst-skeleton-line is-md" style="width:${idx % 2 === 0 ? '68%' : '56%'}"></span>
-                <span class="tvst-skeleton-line is-xs" style="width:52%"></span>
-            </div>
-            ${variant === 'upcoming'
-                ? '<div class="tvst-skeleton-pill"></div>'
-                : '<div class="tvst-skeleton-circle"></div>'}
-        </div>
-    `).join('');
-    return `<div class="tvst-skeleton-list" role="status" aria-label="Cargando">${items}</div>`;
+    return renderEpisodeRowsSkeleton(count, variant);
 }
 
 const EMPTY_ICONS = {
@@ -11154,1455 +11475,442 @@ function setupEventListeners() {
     window.addEventListener('offline', () => {
         updateSyncStatusBanner();
     });
-    document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
-        if (!document.getElementById('episode-rewatch-modal')?.classList.contains('hidden')) {
-            resolveWatchedEpisodeModal('cancel');
-            return;
-        }
-        if (!document.getElementById('app-dialog-modal')?.classList.contains('hidden')) return;
-        if (!document.getElementById('selector-winner-modal')?.classList.contains('hidden')) {
-            closeSelectorWinnerModal();
-            return;
-        }
-        if (!document.getElementById('universal-import-modal')?.classList.contains('hidden')) {
-            if (typeof window.closeUniversalImportModal === 'function') {
-                window.closeUniversalImportModal();
-            }
-            return;
-        }
-        if (!document.getElementById('universal-export-modal')?.classList.contains('hidden')) {
-            if (typeof window.closeUniversalExportModal === 'function') {
-                window.closeUniversalExportModal();
-            }
-            return;
-        }
-        if (!document.getElementById('wrapped-modal')?.classList.contains('hidden')) {
-            closeWrappedModal();
-            return;
-        }
-        if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) {
-            closeCollectibleModal();
-            return;
-        }
-        if (!document.getElementById('list-picker-modal')?.classList.contains('hidden')) {
-            closeListPicker();
-            return;
-        }
-        if (!document.getElementById('list-modal')?.classList.contains('hidden')) {
-            closeListModal();
-            return;
-        }
-        if (!document.getElementById('episode-modal')?.classList.contains('hidden')) {
-            closeEpisodeModal();
-            return;
-        }
-        if (!document.getElementById('person-modal')?.classList.contains('hidden')) {
-            closePersonModal();
-            return;
-        }
-        if (!document.getElementById('detail-modal')?.classList.contains('hidden')) {
-            closeModal();
-        }
+    initModalFocusManager({
+        handlers: {
+            'detail-menu': () => closeDetailMenu(),
+            'detail-modal': () => closeModal(),
+            'episode-modal': () => closeEpisodeModal(),
+            'person-modal': () => closePersonModal(),
+            'list-modal': () => closeListModal(),
+            'list-picker-modal': () => closeListPicker(),
+            'collectible-modal': () => closeCollectibleModal(),
+            'wrapped-modal': () => closeWrappedModal(),
+            'universal-import-modal': () => {
+                if (typeof window.closeUniversalImportModal === 'function') {
+                    window.closeUniversalImportModal();
+                }
+            },
+            'universal-export-modal': () => {
+                if (typeof window.closeUniversalExportModal === 'function') {
+                    window.closeUniversalExportModal();
+                }
+            },
+            'selector-winner-modal': () => closeSelectorWinnerModal(),
+            'app-dialog-modal': () => resolveAppDialog(null),
+            'episode-rewatch-modal': () => resolveWatchedEpisodeModal('cancel'),
+        },
     });
     console.log('[App] Event listeners configurados');
 }
 
 // ============================================
-// GAMIFICACIÓN (LOGROS, NIVELES Y RECOMPENSAS)
+// PUENTE RUNTIME Y MÓDULOS DE CARGA DIFERIDA
 // ============================================
 
-const GAMIFICATION_RANKS = [
-    {
-        minLevel: 1,
-        title: 'Espectador Casual',
-        frame: 'bronze',
-        animalId: 'cat',
-        animalName: 'Gato Curioso',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10L4 4l5 3a7.5 7.5 0 016 0l5-3-1 6a7.5 7.5 0 01-7 10 7.5 7.5 0 01-7-10z"/><circle cx="9.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1" fill="currentColor" stroke="none"/><path d="M11 15h2l-1 1.2L11 15zM3 13h3M18 13h3M3.5 16l2.5-.5M20.5 16l-2.5-.5"/></svg>',
-    },
-    {
-        minLevel: 5,
-        title: 'Devorador de Palomitas',
-        frame: 'bronze',
-        animalId: 'fox',
-        animalName: 'Zorro Astuto',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l4.5 3.5h7L20 4l-1.5 8L12 20 5.5 12 4 4z"/><path d="M8.5 11.5l1.5.7M15.5 11.5l-1.5.7"/><circle cx="12" cy="16.5" r="1" fill="currentColor" stroke="none"/><path d="M5.5 12l4 2.5M18.5 12l-4 2.5"/></svg>',
-    },
-    {
-        minLevel: 10,
-        title: 'Seriéfilo Nocturno',
-        frame: 'silver',
-        animalId: 'owl',
-        animalName: 'Búho Real',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l3.5 2.5a8 8 0 017 0L19 5l-.8 5.2A7 7 0 0112 20a7 7 0 01-6.2-9.8L5 5z"/><circle cx="9.2" cy="11.5" r="2.1"/><circle cx="14.8" cy="11.5" r="2.1"/><circle cx="9.2" cy="11.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="14.8" cy="11.5" r="0.8" fill="currentColor" stroke="none"/><path d="M11 14.5l1 2 1-2z"/></svg>',
-    },
-    {
-        minLevel: 15,
-        title: 'Crítico de Butaca',
-        frame: 'silver',
-        animalId: 'falcon',
-        animalName: 'Halcón Cazador',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19c1.5-6 4.5-12 10-14l4-1-1.5 2.5 4.5 1.5c.8 1.5.2 3.2-1.8 3.6l-1.8.4c.6 1.2.4 2.8-.8 3.8L12 14l-2 5H3z"/><path d="M12.5 8.5l2.5-.6"/><circle cx="13.8" cy="9.6" r="0.9" fill="currentColor" stroke="none"/></svg>',
-    },
-    {
-        minLevel: 20,
-        title: 'Cazador de Estrenos',
-        frame: 'gold',
-        animalId: 'wolf',
-        animalName: 'Lobo Alfa',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l3.8 4.2h6.4L19 3l-.5 6.5 2.5 2.5-3 3L15.5 20h-7L6 15l-3-3 2.5-2.5L5 3z"/><path d="M8 10.5l2.2 1.2M16 10.5l-2.2 1.2M10.5 16.5h3l-1.5 1.8-1.5-1.8z"/></svg>',
-    },
-    {
-        minLevel: 30,
-        title: 'Cinéfilo de Culto',
-        frame: 'gold',
-        animalId: 'panther',
-        animalName: 'Pantera Negra',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5L6 4l4 2.5h4L18 4l1.5 3.5L21 12l-2.5 5.5L15 20.5H9l-3.5-3L3 12l1.5-4.5z"/><path d="M7.5 10.5l3 1.3M16.5 10.5l-3 1.3M9 16.5l1.2-1.5h3.6l1.2 1.5M10 17.5v1.5M14 17.5v1.5"/></svg>',
-    },
-    {
-        minLevel: 40,
-        title: 'Maestro del Maratón',
-        frame: 'emerald',
-        animalId: 'bear',
-        animalName: 'Oso Grizzly',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6a2.5 2.5 0 11-3.2 2.4A7.5 7.5 0 0112 5a7.5 7.5 0 018.2 3.4A2.5 2.5 0 1117 6"/><path d="M4.5 10.5C3.8 14.5 5.5 19.5 12 20.5c6.5-1 8.2-6 7.5-10"/><path d="M8 10.5l2 .8M16 10.5l-2 .8"/><path d="M9.5 15.5a2.5 2.5 0 015 0v1.5a2.5 2.5 0 01-5 0v-1.5z"/><path d="M11 14.5h2"/></svg>',
-    },
-    {
-        minLevel: 50,
-        title: 'Leyenda del Séptimo Arte',
-        frame: 'platinum',
-        animalId: 'tiger',
-        animalName: 'Tigre de Bengala',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l1.5-3.5 3.2 2a8.5 8.5 0 014.6 0l3.2-2L19 7l2 5.5-2.5 5.5-6.5 3-6.5-3L3 12.5 5 7z"/><path d="M12 5v2.5M9.5 5.5l.8 2M14.5 5.5l-.8 2M4.5 12l2.5.4M19.5 12l-2.5.4M7.5 10l2.5 1M16.5 10l-2.5 1M9.5 16.5l2.5-1.2 2.5 1.2M10.2 17.2v1.6M13.8 17.2v1.6"/></svg>',
-    },
-    {
-        minLevel: 60,
-        title: 'Cronista del Celuloide',
-        frame: 'crimson',
-        animalId: 'lion',
-        animalName: 'León Soberano',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.2 2.2 3-.6.8 3 2.8 1.3-.9 2.9 1.6 2.6-2.2 2.1.3 3-2.9.8L15 22l-3-1.2L9 22l-1.7-2.7-2.9-.8.3-3L2.5 13.4l1.6-2.6-.9-2.9L6 6.6l.8-3 3 .6L12 2z"/><path d="M8 10.5l2.2 1M16 10.5l-2.2 1M10.5 15.5h3l-1.5 1.5-1.5-1.5z"/></svg>',
-    },
-    {
-        minLevel: 75,
-        title: 'Oráculo de la Pantalla',
-        frame: 'prism',
-        animalId: 'shark',
-        animalName: 'Tiburón Blanco',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 15c2.5-3.5 5.5-5.5 9-6L12.5 3l3 5.5c3.5.8 5.8 3 6.5 5.5l-4.8 1.5 3.3 2c-2.5 1.6-6 2.3-9.5 2-3.2-.3-6-1.5-9-4.5z"/><circle cx="16.2" cy="11.5" r="0.9" fill="currentColor" stroke="none"/><path d="M11 12.5v2.5M13 12.8v2.2"/></svg>',
-    },
-    {
-        minLevel: 90,
-        title: 'Eterno de Filmoteca',
-        frame: 'celestial',
-        animalId: 'trex',
-        animalName: 'Tiranosaurio',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l2-5.5L11 3h6.5a2.5 2.5 0 012.5 2.5V8l-6 .5v2l5 .5v2.5h-5.5l-2 4.5-3.5 3L5 19l1-4.5L4 11z"/><circle cx="14.5" cy="5.8" r="0.9" fill="currentColor" stroke="none"/><path d="M13.5 11v1.3M15.5 11v1.4M17.5 11v1.4"/></svg>',
-    },
-    {
-        minLevel: 100,
-        title: 'Inmortal de la Gran Pantalla',
-        frame: 'immortal',
-        animalId: 'dragon',
-        animalName: 'Dragón Inmortal',
-        animalIcon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l3 4 3-3 3 3 3-4-1 5.5 3.5 2.5-2.5 3 2 3-4.5 2L12 21.5 7.5 19 3 17l2-3-2.5-3L6 8.5 6 3z"/><path d="M8 11.5l2.5 1.2M16 11.5l-2.5 1.2M9.5 16.5l2.5 1.5 2.5-1.5M10 17v2M14 17v2"/></svg>',
-    },
+let gamificationModule = null;
+let gamificationModulePromise = null;
+let wrappedModule = null;
+let wrappedModulePromise = null;
+let episodeChartModule = null;
+let episodeChartModulePromise = null;
+let idlePrefetchStarted = false;
+let pendingGamificationEvalOptions = null;
+
+const BOOT_GAMIFICATION_THEMES = [
+    { id: 'default', minLevel: 1, metaColor: '#070709' },
+    { id: 'oled', minLevel: 10, metaColor: '#000000' },
+    { id: 'cinema', minLevel: 20, metaColor: '#0d0a08' },
+    { id: 'neon', minLevel: 30, metaColor: '#060912' },
+    { id: 'emerald', minLevel: 40, metaColor: '#050b09' },
+    { id: 'terracotta', minLevel: 50, metaColor: '#0f0805' },
+    { id: 'crimson', minLevel: 60, metaColor: '#0e0609' },
+    { id: 'royal', minLevel: 70, metaColor: '#080612' },
+    { id: 'solaris', minLevel: 80, metaColor: '#0b0905' },
+    { id: 'platinum', minLevel: 90, metaColor: '#06090e' },
+    { id: 'imperial', minLevel: 100, metaColor: '#09060b' },
 ];
 
-const GAMIFICATION_BADGE_ICONS = {
-    film: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
-    tv: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 3l4 3 4-3"/></svg>',
-    trophy: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v5a6 6 0 01-12 0V4z"/><path d="M6 6H4a2 2 0 00-2 2v1a3 3 0 003 3h1M18 6h2a2 2 0 012 2v1a3 3 0 01-3 3h-1"/><path d="M12 15v4M8 21h8"/></svg>',
-    flame: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1.5 3.2 4.5 5 4.5 9a4.5 4.5 0 11-9 0c0-2.1.8-4 2.2-5.4.2 1.6 1 2.7 2.3 3.4-.5-2-.3-4.6 0-7z"/></svg>',
-    clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-    pen: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
-    star: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"><path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9L12 2.5z"/></svg>',
-    layers: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 12l10 5 10-5"/><path d="M2 17l10 5 10-5"/></svg>',
-    moon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>',
-    dice: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1" fill="currentColor" stroke="none"/></svg>',
-    compass: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="15.5,8.5 13.5,13.5 8.5,15.5 10.5,10.5" fill="currentColor" stroke="none"/></svg>',
-    scale: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 21h14M4 7h16"/><path d="M4 7l-2 6h4l-2-6zM20 7l-2 6h4l-2-6z"/></svg>',
-    heart: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5.2 5.2 0 00-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 00-7.4 7.4l1.4 1.4L12 21l7.4-6.6 1.4-1.4a5.2 5.2 0 000-7.4z"/></svg>',
-    crown: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18z"/><path d="M5 21h14"/></svg>',
-    hourglass: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 21h12"/><path d="M7 3v3c0 2.5 5 4.5 5 6s-5 3.5-5 6v3M17 3v3c0 2.5-5 4.5-5 6s5 3.5 5 6v3"/></svg>',
-    bookmark: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 011 1v17l-7-4-7 4V4a1 1 0 011-1z"/></svg>',
-    coffee: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 110 8h-1"/><path d="M3 8h14v9a4 4 0 01-4 4H7a4 4 0 01-4-4V8z"/><path d="M6 2v3M10 2v3M14 2v3"/></svg>',
-    sparkles: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 16l.8 2.2L8 19l-2.2.8L5 22l-.8-2.2L2 19l2.2-.8L5 16z"/></svg>',
-    ticket: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 012-2h14a2 2 0 012 2v2a2.5 2.5 0 000 5v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2a2.5 2.5 0 000-5z"/><path d="M15 5v2M15 11v2M15 17v2"/></svg>',
-};
-
-const ACHIEVEMENTS_CATALOG = [
-    // ── CINE (27) ──
-    {
-        id: 'first_movie',
-        title: 'Primera sesión',
-        desc: 'Marca tu primera película como vista.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'film',
-        xp: 10,
-        target: 1,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'ten_movies',
-        title: 'Cinéfilo de finde',
-        desc: 'Completa 10 películas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'film',
-        xp: 30,
-        target: 10,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'twentyfive_movies',
-        title: 'Butaca fija',
-        desc: 'La fila 7, asiento 12 ya lleva tu nombre (25 pelis).',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'film',
-        xp: 50,
-        target: 25,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'fifty_movies',
-        title: 'Sala llena',
-        desc: 'Completa 50 películas en tu historial.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'trophy',
-        xp: 75,
-        target: 50,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'hundred_movies',
-        title: 'Club del Siglo',
-        desc: 'Alcanza las 100 películas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'trophy',
-        xp: 120,
-        target: 100,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'twofifty_movies',
-        title: 'Filmoteca viva',
-        desc: 'Alcanza las 250 películas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'crown',
-        xp: 200,
-        target: 250,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'fivehundred_movies',
-        title: 'Archivo Nacional',
-        desc: 'Alcanza las 500 películas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'crown',
-        xp: 320,
-        target: 500,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'thousand_movies',
-        title: '¿Duermes entre créditos?',
-        desc: 'Alcanza las 1.000 películas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'crown',
-        xp: 480,
-        target: 1000,
-        value: m => m.watchedMovies,
-    },
-    {
-        id: 'short_and_sweet',
-        title: 'Cortita y al pie',
-        desc: 'Ve una película de 85 minutos o menos. Ideal si tienes sueño.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'clock',
-        xp: 20,
-        target: 1,
-        value: m => m.shortMoviesCount,
-    },
-    {
-        id: 'long_haul_cinema',
-        title: 'Metraje épico',
-        desc: 'Ve 5 películas de 150 minutos o más.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'hourglass',
-        xp: 60,
-        target: 5,
-        value: m => m.longMoviesCount,
-    },
-    {
-        id: 'bladder_test',
-        title: 'Prueba de vejiga',
-        desc: 'Sobrevive a una película de 3 horas o más sin pausa.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'hourglass',
-        xp: 55,
-        target: 1,
-        value: m => m.epicRuntimeMoviesCount,
-    },
-    {
-        id: 'classic_archaeologist',
-        title: 'Arqueólogo del cine',
-        desc: 'Ve 5 películas estrenadas antes de 1990.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'clock',
-        xp: 45,
-        target: 5,
-        value: m => m.classicMoviesCount,
-    },
-    {
-        id: 'classic_curator',
-        title: 'Guardián del celuloide',
-        desc: 'Ve 20 películas estrenadas antes de 1990.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'clock',
-        xp: 100,
-        target: 20,
-        value: m => m.classicMoviesCount,
-    },
-    {
-        id: 'golden_age',
-        title: 'Edad de Oro',
-        desc: 'Ve 3 clásicos estrenados antes de 1970.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'film',
-        xp: 70,
-        target: 3,
-        value: m => m.goldenAgeMoviesCount,
-    },
-    {
-        id: 'black_and_white',
-        title: 'Cuando no había 4K',
-        desc: 'Ve una película anterior a 1960.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'film',
-        xp: 50,
-        target: 1,
-        value: m => m.pre1960MoviesCount,
-    },
-    {
-        id: 'decade_traveler',
-        title: 'Viajero entre décadas',
-        desc: 'Ve películas estrenadas en 4 décadas distintas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'compass',
-        xp: 70,
-        target: 4,
-        value: m => m.movieDecadesCount,
-    },
-    {
-        id: 'six_decades',
-        title: 'Máquina del tiempo',
-        desc: 'De tus abuelos a tu algoritmo: 6 décadas vistas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'compass',
-        xp: 120,
-        target: 6,
-        value: m => m.movieDecadesCount,
-    },
-    {
-        id: 'cinema_hours_100',
-        title: 'Cien horas a oscuras',
-        desc: 'Acumula 100 horas viendo películas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'hourglass',
-        xp: 110,
-        target: 100,
-        value: m => m.movieHoursWatched,
-    },
-    {
-        id: 'animation_fan',
-        title: 'No es solo para niños',
-        desc: 'Ve 10 títulos de Animación (también hacen llorar).',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'sparkles',
-        xp: 45,
-        target: 10,
-        value: m => m.genreCounts.animation,
-    },
-    {
-        id: 'horror_fan',
-        title: 'Con la luz encendida',
-        desc: 'Ve 10 títulos de Terror y luego mira debajo de la cama.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'moon',
-        xp: 45,
-        target: 10,
-        value: m => m.genreCounts.horror,
-    },
-    {
-        id: 'scifi_fan',
-        title: 'Pasaporte galáctico',
-        desc: 'Ve 10 títulos de Ciencia ficción. Más en el espacio que en casa.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'compass',
-        xp: 45,
-        target: 10,
-        value: m => m.genreCounts.scifi,
-    },
-    {
-        id: 'comedy_fan',
-        title: 'Terapia de risa',
-        desc: 'Ve 15 comedias. Receta médica sin cita previa.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'sparkles',
-        xp: 55,
-        target: 15,
-        value: m => m.genreCounts.comedy,
-    },
-    {
-        id: 'doc_fan',
-        title: 'Modo documental',
-        desc: 'Ve 5 documentales para aprender algo mientras cenas.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'bookmark',
-        xp: 40,
-        target: 5,
-        value: m => m.genreCounts.documentary,
-    },
-
-    {
-        id: 'action_fan',
-        title: 'Adrenalina pura',
-        desc: 'Disfruta de 10 títulos del género Acción.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'flame',
-        xp: 45,
-        target: 10,
-        value: m => m.genreCounts.action || 0,
-    },
-    {
-        id: 'thriller_fan',
-        title: 'En vilo hasta los créditos',
-        desc: 'Ve 10 películas o títulos de Suspense o Misterio.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'compass',
-        xp: 45,
-        target: 10,
-        value: m => m.genreCounts.thriller || 0,
-    },
-    {
-        id: 'cinema_hours_250',
-        title: 'Doble sesión perpetua',
-        desc: 'Acumula más de 250 horas dedicadas a ver cine.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'clock',
-        xp: 110,
-        target: 250,
-        value: m => m.movieHoursWatched,
-    },
-    {
-        id: 'eight_decades',
-        title: 'Viajero del siglo',
-        desc: 'Mira películas estrenadas en al menos 8 décadas diferentes.',
-        category: 'movies',
-        categoryLabel: 'Cine',
-        icon: 'hourglass',
-        xp: 150,
-        target: 8,
-        value: m => m.movieDecadesCount,
-    },
-    // ── SERIES (26) ──
-    {
-        id: 'first_episode',
-        title: 'Piloto aprobado',
-        desc: 'Marca tu primer episodio como visto.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 10,
-        target: 1,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'fifty_episodes',
-        title: 'Enganche oficial',
-        desc: 'Supera los 50 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 30,
-        target: 50,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'hundred_episodes',
-        title: 'Cien capítulos',
-        desc: 'Supera los 100 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 50,
-        target: 100,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'five_hundred_episodes',
-        title: 'Maratón sin fin',
-        desc: 'Alcanza los 500 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'flame',
-        xp: 95,
-        target: 500,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'thousand_episodes',
-        title: 'Mil noches de serie',
-        desc: 'Alcanza los 1.000 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'trophy',
-        xp: 165,
-        target: 1000,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'two_thousand_episodes',
-        title: 'Leyenda televisiva',
-        desc: 'Alcanza los 2.500 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'crown',
-        xp: 255,
-        target: 2500,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'five_thousand_episodes',
-        title: 'Señor del Mando',
-        desc: 'Alcanza los 5.000 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'crown',
-        xp: 380,
-        target: 5000,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'ten_thousand_eps',
-        title: 'Ya sales en los créditos',
-        desc: 'Alcanza los 10.000 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'crown',
-        xp: 530,
-        target: 10000,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'binge_five',
-        title: 'Maratoniano',
-        desc: 'Ve 5 o más episodios de una serie en un día.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'flame',
-        xp: 40,
-        target: 5,
-        value: m => m.maxSameDayBinge,
-    },
-    {
-        id: 'binge_ten',
-        title: 'Modo bucle',
-        desc: 'El botón de «Siguiente episodio» echa humo (10+ en un día).',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'flame',
-        xp: 95,
-        target: 10,
-        value: m => m.maxSameDayBinge,
-    },
-    {
-        id: 'first_series_done',
-        title: 'Temporada cerrada',
-        desc: 'Completa tu primera serie entera.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 35,
-        target: 1,
-        value: m => m.completedShows,
-    },
-    {
-        id: 'ten_series_done',
-        title: 'Devora-series',
-        desc: 'Completa 10 series en tu historial.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'trophy',
-        xp: 90,
-        target: 10,
-        value: m => m.completedShows,
-    },
-    {
-        id: 'twentyfive_series_done',
-        title: 'Catálogo dominado',
-        desc: 'Completa 25 series enteras.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'crown',
-        xp: 170,
-        target: 25,
-        value: m => m.completedShows,
-    },
-    {
-        id: 'mini_series_sprint',
-        title: 'De una sentada',
-        desc: 'Completa una miniserie de 1 temporada y ≤10 capítulos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'flame',
-        xp: 35,
-        target: 1,
-        value: m => m.miniSeriesCompleted,
-    },
-    {
-        id: 'long_series_done',
-        title: 'A contracorriente',
-        desc: 'Completa una serie de 4 o más temporadas.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'trophy',
-        xp: 65,
-        target: 1,
-        value: m => m.longCompletedShows,
-    },
-    {
-        id: 'epic_series_done',
-        title: 'Saga interminable',
-        desc: 'Completa 3 series de 5 o más temporadas.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'crown',
-        xp: 135,
-        target: 3,
-        value: m => m.epicCompletedShows,
-    },
-    {
-        id: 'five_shows_watching',
-        title: 'Malabarista de tramas',
-        desc: 'Ten 5 o más series «Viendo» a la vez. ¿De qué iba esta?',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 35,
-        target: 5,
-        value: m => m.watchingShowsCount,
-    },
-    {
-        id: 'ten_shows_watching',
-        title: 'Multiverso propio',
-        desc: 'Ten 10 series «Viendo» a la vez y confunde los personajes.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 75,
-        target: 10,
-        value: m => m.watchingShowsCount,
-    },
-    {
-        id: 'standby_hoarder',
-        title: 'Algún día volveré',
-        desc: 'Deja 5 o más series «En espera». Promesa solemne.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'clock',
-        xp: 25,
-        target: 5,
-        value: m => m.standbyShowsCount,
-    },
-    {
-        id: 'dropped_one',
-        title: 'Mejor dejarlo a tiempo',
-        desc: 'Abandona tu primera serie. La vida es corta para relleno.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 15,
-        target: 1,
-        value: m => m.droppedShowsCount,
-    },
-    {
-        id: 'serial_dropper',
-        title: 'Sin piedad con el piloto',
-        desc: 'Abandona 5 series. Si no engancha en 20 minutos, puerta.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'scale',
-        xp: 55,
-        target: 5,
-        value: m => m.droppedShowsCount,
-    },
-    {
-        id: 'skipped_episode',
-        title: 'Esto no ha pasado',
-        desc: 'Salta un episodio de relleno o especial en cualquier serie.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 15,
-        target: 1,
-        value: m => m.skippedEpisodesCount,
-    },
-
-    {
-        id: 'two_hundred_fifty_eps',
-        title: 'Media temporada',
-        desc: 'Alcanza 250 episodios vistos.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'tv',
-        xp: 50,
-        target: 250,
-        value: m => m.watchedEpisodes,
-    },
-    {
-        id: 'five_series_done',
-        title: 'Racha de finales',
-        desc: 'Completa al 100% 5 series diferentes.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'trophy',
-        xp: 60,
-        target: 5,
-        value: m => m.completedShows,
-    },
-    {
-        id: 'binge_fifteen',
-        title: 'Maratón olímpico',
-        desc: 'Devora 15 o más episodios en un solo día.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'flame',
-        xp: 110,
-        target: 15,
-        value: m => m.maxSameDayBinge,
-    },
-    {
-        id: 'twenty_shows_watching',
-        title: 'Heredero de tramas',
-        desc: 'Mantén 20 series simultáneamente en tu lista de Viendo.',
-        category: 'tv',
-        categoryLabel: 'Series',
-        icon: 'layers',
-        xp: 85,
-        target: 20,
-        value: m => m.watchingShowsCount,
-    },
-    // ── COLECCIÓN Y CRÍTICA (26) ──
-    {
-        id: 'genre_explorer',
-        title: 'Paladar ecléctico',
-        desc: 'Ve títulos de al menos 6 géneros distintos.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'compass',
-        xp: 35,
-        target: 6,
-        value: m => m.distinctWatchedGenres,
-    },
-    {
-        id: 'genre_master',
-        title: 'Omnívoro cultural',
-        desc: 'Ve títulos de al menos 12 géneros distintos.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'compass',
-        xp: 95,
-        target: 12,
-        value: m => m.distinctWatchedGenres,
-    },
-    {
-        id: 'first_favorite',
-        title: 'Amor a primera vista',
-        desc: 'Marca tu primer título favorito.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'heart',
-        xp: 10,
-        target: 1,
-        value: m => m.favoritesCount,
-    },
-    {
-        id: 'fifteen_favorites',
-        title: 'Altar cinéfilo',
-        desc: 'Reúne 15 títulos en tus favoritos.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'heart',
-        xp: 55,
-        target: 15,
-        value: m => m.favoritesCount,
-    },
-    {
-        id: 'sharp_pen',
-        title: 'Pluma afilada',
-        desc: 'Escribe 5 críticas personales.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'pen',
-        xp: 40,
-        target: 5,
-        value: m => m.reviewsWritten,
-    },
-    {
-        id: 'essayist',
-        title: 'Cronista oficial',
-        desc: 'Escribe 20 críticas personales.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'pen',
-        xp: 110,
-        target: 20,
-        value: m => m.reviewsWritten,
-    },
-    {
-        id: 'wordy_critic',
-        title: 'Crítica con tesis',
-        desc: 'Escribe una crítica personal de 200 caracteres o más.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'pen',
-        xp: 35,
-        target: 1,
-        value: m => m.longReviewsCount,
-    },
-    {
-        id: 'fair_judge',
-        title: 'Crítico de butaca',
-        desc: 'Puntúa 15 títulos entre películas y series.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'star',
-        xp: 35,
-        target: 15,
-        value: m => m.ratedItems,
-    },
-    {
-        id: 'veteran_judge',
-        title: 'Jurado del festival',
-        desc: 'Puntúa 75 títulos entre películas y series.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'star',
-        xp: 100,
-        target: 75,
-        value: m => m.ratedItems,
-    },
-    {
-        id: 'centurion_judge',
-        title: 'Academia privada',
-        desc: 'Puntúa 200 títulos en tu biblioteca.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'crown',
-        xp: 190,
-        target: 200,
-        value: m => m.ratedItems,
-    },
-    {
-        id: 'perfectionist_ten',
-        title: 'Obra maestra absoluta',
-        desc: 'Otorga un 10 redondo a un título. Cine con mayúsculas.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'sparkles',
-        xp: 25,
-        target: 1,
-        value: m => m.tenRatingsCount,
-    },
-    {
-        id: 'zero_mercy',
-        title: 'Devolver la entrada',
-        desc: 'Puntúa con 2 o menos un título que no te devolvió esas horas.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'scale',
-        xp: 25,
-        target: 1,
-        value: m => m.brutalRatingsCount,
-    },
-    {
-        id: 'optimist_critic',
-        title: 'Entusiasta nato',
-        desc: 'Puntúa 20 títulos con un 8 o más. Todo te flipa, qué bien.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'star',
-        xp: 55,
-        target: 20,
-        value: m => m.highRatingsCount,
-    },
-    {
-        id: 'harsh_critic',
-        title: 'Paladar exigente',
-        desc: 'Puntúa 10 títulos con un 5 o menos. Aprobar contigo cuesta.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'scale',
-        xp: 55,
-        target: 10,
-        value: m => m.lowRatingsCount,
-    },
-    {
-        id: 'guilty_pleasure',
-        title: 'Placer culpable',
-        desc: 'Pon ≥8 a un título con menos de 6,0 en TMDB. A mucha honra.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'heart',
-        xp: 45,
-        target: 1,
-        value: m => m.guiltyPleasureCount,
-    },
-    {
-        id: 'contrarian',
-        title: 'A contracorriente total',
-        desc: 'Pon ≤4 a un título con ≥8,0 en TMDB. Contigo no cuela el hype.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'scale',
-        xp: 45,
-        target: 1,
-        value: m => m.contrarianCount,
-    },
-    {
-        id: 'curator',
-        title: 'Comisario de cine',
-        desc: 'Crea 3 listas personalizadas.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'layers',
-        xp: 30,
-        target: 3,
-        value: m => m.customLists,
-    },
-    {
-        id: 'archivist',
-        title: 'Gran archivista',
-        desc: 'Crea 8 listas personalizadas.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'layers',
-        xp: 85,
-        target: 8,
-        value: m => m.customLists,
-    },
-    {
-        id: 'packed_list',
-        title: 'Lista de referencia',
-        desc: 'Reúne al menos 15 títulos en una misma lista.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'bookmark',
-        xp: 60,
-        target: 15,
-        value: m => m.maxListSize,
-    },
-    {
-        id: 'mega_list',
-        title: 'Enciclopedia viviente',
-        desc: 'Reúne 30 o más títulos dentro de una sola lista.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'bookmark',
-        xp: 100,
-        target: 30,
-        value: m => m.maxListSize,
-    },
-    {
-        id: 'saga_ticket_1',
-        title: 'Coleccionista de taquilla',
-        desc: 'Completa todas las entregas estrenadas de una saga cinematográfica.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'ticket',
-        xp: 60,
-        target: 1,
-        value: m => m.completedSagasCount,
-    },
-    {
-        id: 'saga_ticket_3',
-        title: 'Trilogías en vena',
-        desc: 'Completa 3 colecciones cinematográficas enteras.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'ticket',
-        xp: 150,
-        target: 3,
-        value: m => m.completedSagasCount,
-    },
-
-    {
-        id: 'fifty_ratings',
-        title: 'Cincuenta veredictos',
-        desc: 'Puntúa 50 títulos en tu filmoteca.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'star',
-        xp: 60,
-        target: 50,
-        value: m => m.ratedItems,
-    },
-    {
-        id: 'thirty_favorites',
-        title: 'Panteón de favoritos',
-        desc: 'Guarda 30 títulos en tu lista de favoritos.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'heart',
-        xp: 80,
-        target: 30,
-        value: m => m.favoritesCount,
-    },
-    {
-        id: 'saga_ticket_5',
-        title: 'Maestro de sagas',
-        desc: 'Completa 5 colecciones cinematográficas enteras en Colecciones.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'ticket',
-        xp: 160,
-        target: 5,
-        value: m => m.completedSagasCount,
-    },
-    {
-        id: 'ten_reviews',
-        title: 'Columnista habitual',
-        desc: 'Escribe al menos 10 críticas o notas en tus títulos.',
-        category: 'critic',
-        categoryLabel: 'Colección',
-        icon: 'pen',
-        xp: 70,
-        target: 10,
-        value: m => m.reviewsWritten,
-    },
-    // ── HÁBITOS Y SELECTOR (21) ──
-    {
-        id: 'midnight_snack',
-        title: 'Solo un capítulo más...',
-        desc: 'Registra actividad entre las 00:00 y las 01:59. Spoiler: nunca es uno.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'moon',
-        xp: 25,
-        target: 1,
-        value: m => m.midnightSnackCount,
-    },
-    {
-        id: 'night_owl',
-        title: 'Noctámbulo',
-        desc: 'Registra un episodio o película entre la 01:00 y las 05:59.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'moon',
-        xp: 30,
-        target: 1,
-        value: m => m.nightOwlCount,
-    },
-    {
-        id: 'night_owl_habit',
-        title: 'Vampiro de sofá',
-        desc: 'Registra contenido de madrugada 5 veces.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'moon',
-        xp: 80,
-        target: 5,
-        value: m => m.nightOwlCount,
-    },
-    {
-        id: 'early_bird',
-        title: 'Con el café en la mano',
-        desc: 'Marca contenido entre las 06:00 y las 08:59 antes de empezar el día.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'coffee',
-        xp: 35,
-        target: 1,
-        value: m => m.earlyBirdCount,
-    },
-    {
-        id: 'backlog_mountain',
-        title: 'Síndrome de Diógenes',
-        desc: 'Acumula 50 pendientes y sigue diciendo «no hay nada que ver».',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'layers',
-        xp: 40,
-        target: 50,
-        value: m => m.pendingItemsCount,
-    },
-    {
-        id: 'backlog_abyss',
-        title: 'Lista sin fondo',
-        desc: 'Acumula 150 títulos pendientes. Necesitas tres vidas.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'layers',
-        xp: 90,
-        target: 150,
-        value: m => m.pendingItemsCount,
-    },
-    {
-        id: 'indecisive_pro',
-        title: 'Duda crónica',
-        desc: 'Ten 10 títulos metidos en la ruleta del Selector.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 30,
-        target: 10,
-        value: m => m.selectorPoolSize,
-    },
-    {
-        id: 'selector_first_spin',
-        title: 'Mano inocente',
-        desc: 'Usa la ruleta del Selector por primera vez.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 15,
-        target: 1,
-        value: m => m.selectorSpins,
-    },
-    {
-        id: 'selector_ten_spins',
-        title: 'En manos del azar',
-        desc: 'Realiza 10 sorteos en el Selector.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 55,
-        target: 10,
-        value: m => m.selectorSpins,
-    },
-    {
-        id: 'selector_twentyfive',
-        title: 'Adicto a la ruleta',
-        desc: 'Gira el Selector 25 veces para que decida por ti.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 100,
-        target: 25,
-        value: m => m.selectorSpins,
-    },
-    {
-        id: 'destiny_fulfilled',
-        title: 'Destino cumplido',
-        desc: 'Completa un título elegido al azar por el Selector.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 35,
-        target: 1,
-        value: m => m.selectorCompletedCount,
-    },
-    {
-        id: 'destiny_master',
-        title: 'Oráculo del Selector',
-        desc: 'Completa 5 títulos elegidos por el Selector.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'crown',
-        xp: 110,
-        target: 5,
-        value: m => m.selectorCompletedCount,
-    },
-    {
-        id: 'polar_judge',
-        title: 'Juez implacable',
-        desc: 'Puntúa un título con ≤3 y otro con ≥9 el mismo día.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'scale',
-        xp: 40,
-        target: 1,
-        value: m => (m.twoExtremesAchieved ? 1 : 0),
-    },
-    {
-        id: 'total_hours_500',
-        title: 'Medio millar de horas',
-        desc: 'Acumula 500 horas totales entre series y películas.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'hourglass',
-        xp: 140,
-        target: 500,
-        value: m => m.totalHoursWatched,
-    },
-    {
-        id: 'total_hours_1000',
-        title: 'Mil horas de pantalla',
-        desc: 'Más de 41 días seguidos viendo historias sin parpadear.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'crown',
-        xp: 240,
-        target: 1000,
-        value: m => m.totalHoursWatched,
-    },
-    {
-        id: 'selector_fifty_spins',
-        title: 'Ludopatía cinéfila',
-        desc: 'Gira la ruleta del Selector al menos 50 veces.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'dice',
-        xp: 100,
-        target: 50,
-        value: m => m.selectorSpins,
-    },
-    {
-        id: 'selector_five_fulfilled',
-        title: 'Destino quintuplicado',
-        desc: 'Completa 5 títulos elegidos al azar en el Selector.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'sparkles',
-        xp: 90,
-        target: 5,
-        value: m => m.selectorCompletedCount,
-    },
-    {
-        id: 'backlog_everest',
-        title: 'El Everest de pendientes',
-        desc: 'Acumula más de 200 títulos en tu lista de pendientes.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'bookmark',
-        xp: 100,
-        target: 200,
-        value: m => m.pendingItemsCount,
-    },
-    {
-        id: 'total_hours_2000',
-        title: 'Dos mil horas de viaje',
-        desc: 'Alcanza 2.000 horas consumidas entre cine y series.',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'crown',
-        xp: 260,
-        target: 2000,
-        value: m => m.totalHoursWatched,
-    },
-    {
-        id: 'night_owl_legend',
-        title: 'Señor de la Madrugada',
-        desc: 'Mira 15 episodios de madrugada (entre la 1:00 y las 6:00).',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'moon',
-        xp: 80,
-        target: 15,
-        value: m => m.nightOwlCount,
-    },
-    {
-        id: 'early_bird_champion',
-        title: 'Cine matinal pro',
-        desc: 'Mira 10 episodios o sesiones a primera hora (6:00 a 9:00 AM).',
-        category: 'habits',
-        categoryLabel: 'Hábitos',
-        icon: 'coffee',
-        xp: 70,
-        target: 10,
-        value: m => m.earlyBirdCount,
-    },
+const BOOT_POSTER_STYLES = [
+    { id: 'default', minLevel: 1 },
+    { id: 'glass', minLevel: 10 },
+    { id: 'cinema_glow', minLevel: 20 },
+    { id: 'matte_film', minLevel: 30 },
+    { id: 'collector', minLevel: 45 },
+    { id: 'holo_foil', minLevel: 60 },
+    { id: 'legend', minLevel: 80 },
+    { id: 'archive_gold', minLevel: 100 },
 ];
 
-const GAMIFICATION_THEMES = [
-    {
-        id: 'default',
-        label: 'Obsidiana',
-        swatch: '#facc15',
-        bgSwatch: '#070709',
-        metaColor: '#070709',
-        unlockLabel: 'Incluido',
-        isUnlocked: () => true,
-    },
-    {
-        id: 'oled',
-        label: 'OLED Puro',
-        swatch: '#facc15',
-        bgSwatch: '#000000',
-        metaColor: '#000000',
-        unlockLabel: 'Nivel 10',
-        isUnlocked: (summary) => summary.level >= 10,
-    },
-    {
-        id: 'cinema',
-        label: 'Cine Clásico',
-        swatch: '#e5b869',
-        bgSwatch: '#0d0a08',
-        metaColor: '#0d0a08',
-        unlockLabel: 'Nivel 20',
-        isUnlocked: (summary) => summary.level >= 20,
-    },
-    {
-        id: 'neon',
-        label: 'Medianoche Neón',
-        swatch: '#38bdf8',
-        bgSwatch: '#060912',
-        metaColor: '#060912',
-        unlockLabel: 'Nivel 30',
-        isUnlocked: (summary) => summary.level >= 30,
-    },
-    {
-        id: 'emerald',
-        label: 'Bosque Esmeralda',
-        swatch: '#34d399',
-        bgSwatch: '#050b09',
-        metaColor: '#050b09',
-        unlockLabel: 'Nivel 40',
-        isUnlocked: (summary) => summary.level >= 40,
-    },
-    {
-        id: 'terracotta',
-        label: 'Ámbar Terracota',
-        swatch: '#fb923c',
-        bgSwatch: '#0f0805',
-        metaColor: '#0f0805',
-        unlockLabel: 'Nivel 50',
-        isUnlocked: (summary) => summary.level >= 50,
-    },
-    {
-        id: 'crimson',
-        label: 'Terciopelo Carmesí',
-        swatch: '#fb7185',
-        bgSwatch: '#0e0609',
-        metaColor: '#0e0609',
-        unlockLabel: 'Nivel 60',
-        isUnlocked: (summary) => summary.level >= 60,
-    },
-    {
-        id: 'royal',
-        label: 'Púrpura Imperial',
-        swatch: '#a78bfa',
-        bgSwatch: '#080612',
-        metaColor: '#080612',
-        unlockLabel: 'Nivel 70',
-        isUnlocked: (summary) => summary.level >= 70,
-    },
-    {
-        id: 'solaris',
-        label: 'Oro de Festival',
-        swatch: '#fbbf24',
-        bgSwatch: '#0b0905',
-        metaColor: '#0b0905',
-        unlockLabel: 'Nivel 80',
-        isUnlocked: (summary) => summary.level >= 80,
-    },
-    {
-        id: 'platinum',
-        label: 'Platino Glacial',
-        swatch: '#bae6fd',
-        bgSwatch: '#06090e',
-        metaColor: '#06090e',
-        unlockLabel: 'Nivel 90',
-        isUnlocked: (summary) => summary.level >= 90,
-    },
-    {
-        id: 'imperial',
-        label: 'Champán Real',
-        swatch: '#f5c478',
-        bgSwatch: '#09060b',
-        metaColor: '#09060b',
-        unlockLabel: 'Nivel 100',
-        isUnlocked: (summary) => summary.level >= 100,
-    },
-];
+function syncRuntimeBridge() {
+    registerAppRuntime({
+        AppState,
+        UI_ICONS,
+        escapeHtml,
+        safeUrl,
+        getImageUrl,
+        normalizeSearchText,
+        getItemYearString,
+        getPreferences,
+        updatePreference,
+        isGamificationEnabled,
+        areCelebrationEffectsEnabled,
+        isSpoilerFreeEnabled,
+        shouldIncludeSpecials,
+        formatWatchDuration,
+        getShowEpisodeRuntimeMinutes,
+        getLibraryItem,
+        invalidateOrderedEpisodesCache,
+        mapPool,
+        saveLocalData,
+        showToast,
+        switchTab,
+        renderSettings,
+        openDetail,
+        openEpisodeDetail,
+        addItem,
+    });
+}
 
-const GAMIFICATION_POSTER_STYLES = [
-    {
-        id: 'default',
-        label: 'Estándar',
-        swatch: '#71717a',
-        unlockLabel: 'Incluido',
-        isUnlocked: () => true,
-    },
-    {
-        id: 'glass',
-        label: 'Cristal pulido',
-        swatch: '#e2e8f0',
-        unlockLabel: 'Nivel 10',
-        isUnlocked: (summary) => summary.level >= 10,
-    },
-    {
-        id: 'cinema_glow',
-        label: 'Brillo de Cartelera',
-        swatch: '#38bdf8',
-        unlockLabel: 'Nivel 20',
-        isUnlocked: (summary) => summary.level >= 20,
-    },
-    {
-        id: 'matte_film',
-        label: 'Mate 35mm',
-        swatch: '#e5b869',
-        unlockLabel: 'Nivel 30',
-        isUnlocked: (summary) => summary.level >= 30,
-    },
-    {
-        id: 'collector',
-        label: 'Edición Coleccionista',
-        swatch: '#facc15',
-        unlockLabel: 'Nivel 45',
-        isUnlocked: (summary) => summary.level >= 45,
-    },
-    {
-        id: 'holo_foil',
-        label: 'Borde Prismático',
-        swatch: '#a78bfa',
-        unlockLabel: 'Nivel 60',
-        isUnlocked: (summary) => summary.level >= 60,
-    },
-    {
-        id: 'legend',
-        label: 'Cartel de Gala',
-        swatch: '#fb7185',
-        unlockLabel: 'Nivel 80',
-        isUnlocked: (summary) => summary.level >= 80,
-    },
-    {
-        id: 'archive_gold',
-        label: 'Edición de Archivo',
-        swatch: '#f5c478',
-        unlockLabel: 'Nivel 100',
-        isUnlocked: (summary) => summary.level >= 100,
-    },
-];
+function loadGamificationModule() {
+    if (gamificationModule) return Promise.resolve(gamificationModule);
+    if (gamificationModulePromise) return gamificationModulePromise;
+    syncRuntimeBridge();
+    gamificationModulePromise = import('./src/features/gamification.js')
+        .then((mod) => {
+            gamificationModule = mod;
+            if (pendingGamificationEvalOptions) {
+                const queued = pendingGamificationEvalOptions;
+                pendingGamificationEvalOptions = null;
+                mod.evaluateGamification(queued);
+            }
+            mod.applyGamificationAppearance();
+            return mod;
+        })
+        .catch((err) => {
+            console.warn('[App] No se pudo cargar src/features/gamification.js:', err);
+            gamificationModulePromise = null;
+            return null;
+        });
+    return gamificationModulePromise;
+}
+
+function loadWrappedModule() {
+    if (wrappedModule) return Promise.resolve(wrappedModule);
+    if (wrappedModulePromise) return wrappedModulePromise;
+    syncRuntimeBridge();
+    wrappedModulePromise = Promise.all([
+        loadGamificationModule(),
+        import('./src/features/wrapped.js'),
+    ])
+        .then(([, mod]) => {
+            wrappedModule = mod;
+            return mod;
+        })
+        .catch((err) => {
+            console.warn('[App] No se pudo cargar src/features/wrapped.js:', err);
+            wrappedModulePromise = null;
+            return null;
+        });
+    return wrappedModulePromise;
+}
+
+function loadEpisodeChartModule() {
+    if (episodeChartModule) return Promise.resolve(episodeChartModule);
+    if (episodeChartModulePromise) return episodeChartModulePromise;
+    syncRuntimeBridge();
+    episodeChartModulePromise = import('./src/features/episode-chart.js')
+        .then((mod) => {
+            episodeChartModule = mod;
+            return mod;
+        })
+        .catch((err) => {
+            console.warn('[App] No se pudo cargar src/features/episode-chart.js:', err);
+            episodeChartModulePromise = null;
+            return null;
+        });
+    return episodeChartModulePromise;
+}
+
+function prefetchIdleModules() {
+    if (idlePrefetchStarted) return;
+    idlePrefetchStarted = true;
+    const scheduleStep = (delayMs, fn) => {
+        setTimeout(() => {
+            void fn().catch(() => {});
+        }, delayMs);
+    };
+    scheduleStep(120, () => loadGamificationModule());
+    scheduleStep(550, () => loadEpisodeChartModule());
+    scheduleStep(1000, () => loadWrappedModule());
+    scheduleStep(1450, () => ensureMigrationServiceLoaded());
+}
+
+function clearGamificationToastQueue() {
+    if (gamificationModule) {
+        gamificationModule.clearGamificationToastQueue();
+        return;
+    }
+    const toast = document.getElementById('gamif-toast');
+    if (toast) {
+        toast.classList.add('hidden');
+        toast.classList.remove('is-visible', 'is-leaving', 'is-celebrate', 'is-levelup');
+    }
+}
+
+function applySelectorSkinClass() {
+    if (gamificationModule) {
+        gamificationModule.applySelectorSkinClass();
+        return;
+    }
+    const pickerEl = document.getElementById('profile-picker-content');
+    if (!pickerEl) return;
+    pickerEl.removeAttribute('data-selector-skin');
+    pickerEl.classList.toggle('is-celebrating', areCelebrationEffectsEnabled());
+}
+
+function applyGamificationAppearance() {
+    if (gamificationModule) {
+        gamificationModule.applyGamificationAppearance();
+        return;
+    }
+    const knownLevel = Math.max(1, Number(getGamificationState().lastKnownLevel) || 1);
+    const gamifOn = isGamificationEnabled();
+    const prefs = getPreferences();
+
+    const desiredTheme = gamifOn ? (prefs.gamificationTheme || 'default') : 'default';
+    const themeObj = BOOT_GAMIFICATION_THEMES.find(t => t.id === desiredTheme && knownLevel >= t.minLevel)
+        || BOOT_GAMIFICATION_THEMES[0];
+
+    const desiredPoster = gamifOn ? (prefs.posterStyle || 'default') : 'default';
+    const posterObj = BOOT_POSTER_STYLES.find(p => p.id === desiredPoster && knownLevel >= p.minLevel)
+        || BOOT_POSTER_STYLES[0];
+
+    const root = document.documentElement;
+    if (themeObj.id === 'default') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', themeObj.id);
+
+    if (posterObj.id === 'default') root.removeAttribute('data-poster-style');
+    else root.setAttribute('data-poster-style', posterObj.id);
+
+    root.removeAttribute('data-detail-style');
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme && themeObj.metaColor) {
+        metaTheme.setAttribute('content', themeObj.metaColor);
+    }
+    applySelectorSkinClass();
+}
+
+function evaluateGamification(options = {}) {
+    if (gamificationModule) {
+        return gamificationModule.evaluateGamification(options);
+    }
+    if (!pendingGamificationEvalOptions) {
+        pendingGamificationEvalOptions = { ...options };
+    } else {
+        pendingGamificationEvalOptions = {
+            silent: Boolean(pendingGamificationEvalOptions.silent) && Boolean(options.silent),
+            skipSave: Boolean(pendingGamificationEvalOptions.skipSave) && Boolean(options.skipSave),
+            skipCollectibleToasts: Boolean(pendingGamificationEvalOptions.skipCollectibleToasts) && Boolean(options.skipCollectibleToasts),
+        };
+    }
+    if (!(options.silent && options.skipSave)) {
+        void loadGamificationModule();
+    }
+    return null;
+}
+
+function scheduleCollectibleMetaHydration(delayMs = 250) {
+    if (gamificationModule) {
+        gamificationModule.scheduleCollectibleMetaHydration(delayMs);
+        return;
+    }
+    void loadGamificationModule().then(mod => mod?.scheduleCollectibleMetaHydration(delayMs));
+}
+
+function onGamificationToastClick() {
+    void loadGamificationModule().then(mod => mod?.onGamificationToastClick());
+}
+
+function selectGamificationTheme(themeId) {
+    void loadGamificationModule().then(mod => mod?.selectGamificationTheme(themeId));
+}
+
+function selectPosterStyle(styleId) {
+    void loadGamificationModule().then(mod => mod?.selectPosterStyle(styleId));
+}
+
+function setAchievementsFilter(filter) {
+    void loadGamificationModule().then(mod => mod?.setAchievementsFilter(filter));
+}
+
+function setAchievementsCategory(category) {
+    void loadGamificationModule().then(mod => mod?.setAchievementsCategory(category));
+}
+
+function toggleAchievementsExpanded() {
+    void loadGamificationModule().then(mod => mod?.toggleAchievementsExpanded());
+}
+
+function toggleRewardsExpanded() {
+    void loadGamificationModule().then(mod => mod?.toggleRewardsExpanded());
+}
+
+function toggleTicketsExpanded() {
+    void loadGamificationModule().then(mod => mod?.toggleTicketsExpanded());
+}
+
+function toggleWrappedExpanded() {
+    void loadGamificationModule().then(mod => mod?.toggleWrappedExpanded());
+}
+
+function setTicketsGenreFilter(genre) {
+    void loadGamificationModule().then(mod => mod?.setTicketsGenreFilter(genre));
+}
+
+function setTicketsStatusFilter(status) {
+    void loadGamificationModule().then(mod => mod?.setTicketsStatusFilter(status));
+}
+
+function recheckVintageSagas() {
+    return loadGamificationModule().then(mod => mod?.recheckVintageSagas());
+}
+
+function openVintageTicketModal(collectionId) {
+    return loadGamificationModule().then(mod => mod?.openVintageTicketModal(collectionId));
+}
+
+function closeCollectibleModal() {
+    if (gamificationModule) {
+        gamificationModule.closeCollectibleModal();
+        return;
+    }
+    AppState.collectibleModalState = null;
+    document.getElementById('collectible-modal')?.classList.add('hidden');
+}
+
+function openCollectibleLibraryDetail(tipo, idTmdb) {
+    void loadGamificationModule().then(mod => mod?.openCollectibleLibraryDetail(tipo, idTmdb));
+}
+
+function addSagaPartFromTicket(movieId, collectionId) {
+    return loadGamificationModule().then(mod => mod?.addSagaPartFromTicket(movieId, collectionId));
+}
+
+function renderSettingsGamificationRewardsRows() {
+    if (gamificationModule) {
+        return gamificationModule.renderSettingsGamificationRewardsRows();
+    }
+    void loadGamificationModule().then((mod) => {
+        if (mod && AppState.currentTab === 'profile' && AppState.currentProfileTab === 'settings') {
+            const el = document.getElementById('settings-gamif-rewards-root');
+            if (el) el.innerHTML = mod.renderSettingsGamificationRewardsRows();
+        }
+    });
+    return `
+        <div class="tvst-setting-row is-stacked">
+            <div class="tvst-setting-copy">
+                <span class="tvst-setting-label">Recompensas visuales</span>
+                <p class="tvst-setting-hint">Cargando temas y acabados de pósters…</p>
+            </div>
+        </div>
+    `;
+}
+
+function renderProfileAchievements() {
+    if (gamificationModule) {
+        gamificationModule.renderProfileAchievements();
+        return;
+    }
+    const root = document.getElementById('profile-achievements-root');
+    if (root) {
+        if (!isGamificationEnabled()) {
+            root.innerHTML = '';
+            return;
+        }
+        root.innerHTML = `
+            <section class="tvst-section-card">
+                <p class="tvst-gamif-card-sub">Cargando logros y recompensas…</p>
+            </section>
+        `;
+    }
+    void loadGamificationModule().then((mod) => {
+        if (mod && AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
+            mod.renderProfileAchievements();
+        }
+    });
+}
+
+function openWrappedSectionFromStats() {
+    void loadWrappedModule().then(mod => mod?.openWrappedSectionFromStats());
+}
+
+function openWrappedGenerator(options = {}) {
+    return loadWrappedModule().then(mod => mod?.openWrappedGenerator(options));
+}
+
+function openWrappedCardModal(styleOrCardId) {
+    return loadWrappedModule().then(mod => mod?.openWrappedCardModal(styleOrCardId));
+}
+
+function setWrappedStudioPeriod(period) {
+    void loadWrappedModule().then(mod => mod?.setWrappedStudioPeriod(period));
+}
+
+function setWrappedStudioFocus(focusId) {
+    void loadWrappedModule().then(mod => mod?.setWrappedStudioFocus(focusId));
+}
+
+function setWrappedStudioStyle(styleId) {
+    void loadWrappedModule().then(mod => mod?.setWrappedStudioStyle(styleId));
+}
+
+function setWrappedStudioPalette(paletteId) {
+    void loadWrappedModule().then(mod => mod?.setWrappedStudioPalette(paletteId));
+}
+
+function selectWrappedBannerByKey(key) {
+    return loadWrappedModule().then(mod => mod?.selectWrappedBannerByKey(key));
+}
+
+function clearWrappedStudioBanner() {
+    void loadWrappedModule().then(mod => mod?.clearWrappedStudioBanner());
+}
+
+function pickRandomWrappedBanner() {
+    void loadWrappedModule().then(mod => mod?.pickRandomWrappedBanner());
+}
+
+function setWrappedBannerLayout(layout) {
+    void loadWrappedModule().then(mod => mod?.setWrappedBannerLayout(layout));
+}
+
+function onWrappedBannerSearchInput(rawVal) {
+    void loadWrappedModule().then(mod => mod?.onWrappedBannerSearchInput(rawVal));
+}
+
+function closeWrappedModal() {
+    if (wrappedModule) {
+        wrappedModule.closeWrappedModal();
+        return;
+    }
+    document.getElementById('wrapped-modal')?.classList.add('hidden');
+    document.body.classList.remove('modal-open');
+}
+
+function copyWrappedImage() {
+    return loadWrappedModule().then(mod => mod?.copyWrappedImage());
+}
+
+function downloadWrappedImage(fromClipboardFallback = false) {
+    return loadWrappedModule().then(mod => mod?.downloadWrappedImage(fromClipboardFallback));
+}
+
+function shareWrappedImage() {
+    return loadWrappedModule().then(mod => mod?.shareWrappedImage());
+}
+
+
 
 function getLocalDateKey(date = new Date()) {
     const y = date.getFullYear();
@@ -12703,3096 +12011,21 @@ function recordGamificationSelectorWin(key) {
     syncToDrive();
 }
 
-function normalizeGamificationGenre(raw) {
-    return String(raw || '')
-        .trim()
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-}
 
-const SAGA_COLLECTIONS_STORAGE_KEY = 'seenit_saga_collections_v1';
-const SAGA_COLLECTIONS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const collectibleMetaAttemptCounts = new Map();
-let collectibleHydrationPromise = null;
-let collectibleHydrationTimer = null;
-let sagaCollectionsMemoryCache = null;
 
-function canAttemptCollectibleKey(key) {
-    return (collectibleMetaAttemptCounts.get(key) || 0) < 3;
-}
 
-function loadSagaCollectionsCache() {
-    if (sagaCollectionsMemoryCache) return sagaCollectionsMemoryCache;
-    try {
-        const raw = localStorage.getItem(SAGA_COLLECTIONS_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : {};
-        sagaCollectionsMemoryCache = (parsed && typeof parsed === 'object') ? parsed : {};
-    } catch (_) {
-        sagaCollectionsMemoryCache = {};
-    }
-    return sagaCollectionsMemoryCache;
-}
 
-function saveSagaCollectionsCache(cacheObj) {
-    try {
-        const entries = Object.entries(cacheObj || {})
-            .sort((a, b) => (Number(b[1]?.fetchedAt) || 0) - (Number(a[1]?.fetchedAt) || 0))
-            .slice(0, 220);
-        const trimmed = Object.fromEntries(entries);
-        sagaCollectionsMemoryCache = trimmed;
-        localStorage.setItem(SAGA_COLLECTIONS_STORAGE_KEY, JSON.stringify(trimmed));
-    } catch (_) {}
-}
 
-function getCachedSagaCollection(collectionId) {
-    const id = Number(collectionId);
-    if (!Number.isFinite(id) || id <= 0) return null;
-    const cache = loadSagaCollectionsCache();
-    const entry = cache[String(id)];
-    if (!entry || typeof entry !== 'object') return null;
-    return entry;
-}
 
-function setCachedSagaCollection(collectionData) {
-    const id = Number(collectionData?.id);
-    if (!Number.isFinite(id) || id <= 0) return;
-    const cache = loadSagaCollectionsCache();
-    cache[String(id)] = {
-        id,
-        name: String(collectionData.name || 'Saga').trim(),
-        poster: collectionData.poster || null,
-        backdrop: collectionData.backdrop || null,
-        parts: Array.isArray(collectionData.parts) ? collectionData.parts : [],
-        fetchedAt: Date.now(),
-    };
-    saveSagaCollectionsCache(cache);
-}
 
-function formatSagaRuntimeLabel(totalMinutes) {
-    const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
-    if (!mins) return '';
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    if (h > 0 && m > 0) return `${h}h ${m}m`;
-    if (h > 0) return `${h}h`;
-    return `${m}m`;
-}
 
-function computeVintageTicketsProgress() {
-    const todayIso = getLocalDateKey(new Date());
-    const movies = AppState.movies || [];
-    const moviesById = new Map();
-    const groupsByCollectionId = new Map();
 
-    for (const m of movies) {
-        const id = Number(m.id_tmdb);
-        if (Number.isFinite(id) && id > 0) moviesById.set(id, m);
-        const colId = Number(m.coleccion?.id);
-        if (!Number.isFinite(colId) || colId <= 0) continue;
-        if (!groupsByCollectionId.has(colId)) {
-            groupsByCollectionId.set(colId, {
-                id: colId,
-                meta: m.coleccion,
-                libraryMovies: [],
-            });
-        }
-        groupsByCollectionId.get(colId).libraryMovies.push(m);
-    }
 
-    const completedTickets = [];
-    const inProgressTickets = [];
-    const pendingCollectionFetchIds = [];
 
-    for (const [colId, group] of groupsByCollectionId.entries()) {
-        const cached = getCachedSagaCollection(colId);
-        if (!cached || (Date.now() - (Number(cached.fetchedAt) || 0) > SAGA_COLLECTIONS_TTL_MS)) {
-            if (canAttemptCollectibleKey(`col:${colId}`)) {
-                pendingCollectionFetchIds.push(colId);
-            }
-        }
-        if (!cached || !Array.isArray(cached.parts) || !cached.parts.length) continue;
 
-        const allParts = cached.parts;
-        const releasedParts = allParts.filter((part) => {
-            const libMovie = moviesById.get(Number(part.id_tmdb));
-            const isWatched = libMovie && normalizeStatus(libMovie.estado) === 'completed';
-            if (isWatched) return true;
-            if (!part.fecha_estreno) return false;
-            return String(part.fecha_estreno).slice(0, 10) <= todayIso;
-        });
 
-        if (releasedParts.length < 2) continue;
 
-        let watchedCount = 0;
-        let totalRuntime = 0;
-        let ratedSum = 0;
-        let ratedCount = 0;
-        let latestActivity = 0;
-        const genresSet = new Set();
 
-        const enrichedParts = releasedParts.map((part) => {
-            const libMovie = moviesById.get(Number(part.id_tmdb)) || null;
-            const st = libMovie ? normalizeStatus(libMovie.estado) : null;
-            const isWatched = st === 'completed';
-            if (libMovie) {
-                if (isWatched) {
-                    watchedCount += 1;
-                    const rt = Number(libMovie.runtime);
-                    if (Number.isFinite(rt) && rt > 0) totalRuntime += rt;
-                    const actMs = Date.parse(libMovie.updatedAt || libMovie.lastModified || libMovie.fecha_estreno || 0);
-                    if (Number.isFinite(actMs) && actMs > latestActivity) latestActivity = actMs;
-                }
-                const score = Number(libMovie.puntuacion);
-                if (Number.isFinite(score) && score > 0) {
-                    ratedSum += score;
-                    ratedCount += 1;
-                }
-                if (Array.isArray(libMovie.generos)) {
-                    for (const g of libMovie.generos) {
-                        const clean = String(g || '').trim();
-                        if (clean) genresSet.add(clean);
-                    }
-                }
-            }
-            return {
-                ...part,
-                inLibrary: Boolean(libMovie),
-                estado: st,
-                isWatched,
-                puntuacion: libMovie ? (Number(libMovie.puntuacion) || 0) : 0,
-            };
-        });
-
-        if (watchedCount === 0) continue;
-
-        for (const lm of group.libraryMovies) {
-            if (Array.isArray(lm.generos)) {
-                for (const g of lm.generos) {
-                    const clean = String(g || '').trim();
-                    if (clean) genresSet.add(clean);
-                }
-            }
-            const actMs = Date.parse(lm.updatedAt || lm.lastModified || lm.fecha_estreno || 0);
-            if (Number.isFinite(actMs) && actMs > latestActivity) latestActivity = actMs;
-        }
-        const generos = [...genresSet].sort((a, b) => a.localeCompare(b, 'es'));
-
-        const futureParts = allParts
-            .filter(p => !releasedParts.some(rp => rp.id_tmdb === p.id_tmdb))
-            .map(p => ({ ...p, inLibrary: moviesById.has(Number(p.id_tmdb)), estado: null, isWatched: false, isFuture: true }));
-
-        const isCompleted = watchedCount >= releasedParts.length;
-        const ticket = {
-            id: colId,
-            name: cached.name || group.meta?.name || 'Saga cinematográfica',
-            poster: cached.poster || group.meta?.poster || null,
-            backdrop: cached.backdrop || group.meta?.backdrop || null,
-            serialCode: `SN-${String(colId).slice(-4).padStart(4, '0')}`,
-            parts: enrichedParts,
-            futureParts,
-            watchedCount,
-            totalReleased: releasedParts.length,
-            remainingCount: Math.max(0, releasedParts.length - watchedCount),
-            totalRuntimeLabel: formatSagaRuntimeLabel(totalRuntime),
-            avgRatingLabel: ratedCount > 0 ? (ratedSum / ratedCount).toFixed(1) : '',
-            isCompleted,
-            generos,
-            latestActivity: latestActivity || colId,
-        };
-
-        if (isCompleted) {
-            completedTickets.push(ticket);
-        } else {
-            inProgressTickets.push(ticket);
-        }
-    }
-
-    completedTickets.sort((a, b) => {
-        if (b.latestActivity !== a.latestActivity) {
-            return b.latestActivity - a.latestActivity;
-        }
-        return a.name.localeCompare(b.name, 'es');
-    });
-    inProgressTickets.sort((a, b) => {
-        if (a.remainingCount !== b.remainingCount) return a.remainingCount - b.remainingCount;
-        const aRatio = a.watchedCount / Math.max(1, a.totalReleased);
-        const bRatio = b.watchedCount / Math.max(1, b.totalReleased);
-        if (bRatio !== aRatio) return bRatio - aRatio;
-        return a.name.localeCompare(b.name, 'es');
-    });
-
-    return {
-        completedTickets,
-        inProgressTickets,
-        allTickets: [...completedTickets, ...inProgressTickets],
-        completedSagasCount: completedTickets.length,
-        inProgressCount: inProgressTickets.length,
-        pendingCollectionFetchIds,
-    };
-}
-
-function getPendingCollectibleHydrationTargets() {
-    const moviesNeedingMeta = (AppState.movies || []).filter((m) => {
-        if (normalizeStatus(m.estado) !== 'completed') return false;
-        if (!canAttemptCollectibleKey(`movie:${m.id_tmdb}`)) return false;
-        return m.coleccion === undefined;
-    });
-
-    const seenColIds = new Set();
-    const collectionsNeedingDetails = [];
-    for (const m of (AppState.movies || [])) {
-        if (normalizeStatus(m.estado) !== 'completed') continue;
-        const colId = Number(m.coleccion?.id);
-        if (!Number.isFinite(colId) || colId <= 0 || seenColIds.has(colId)) continue;
-        seenColIds.add(colId);
-        if (!canAttemptCollectibleKey(`col:${colId}`)) continue;
-        const cached = getCachedSagaCollection(colId);
-        if (!cached || (Date.now() - (Number(cached.fetchedAt) || 0) > SAGA_COLLECTIONS_TTL_MS)) {
-            collectionsNeedingDetails.push(colId);
-        }
-    }
-
-    return { moviesNeedingMeta, collectionsNeedingDetails };
-}
-
-function hasAnyPendingCollectibleMeta() {
-    const { moviesNeedingMeta, collectionsNeedingDetails } = getPendingCollectibleHydrationTargets();
-    return moviesNeedingMeta.length > 0 || collectionsNeedingDetails.length > 0;
-}
-
-function scheduleCollectibleMetaHydration(delayMs = 250) {
-    if (collectibleHydrationTimer) {
-        clearTimeout(collectibleHydrationTimer);
-    }
-    collectibleHydrationTimer = setTimeout(() => {
-        collectibleHydrationTimer = null;
-        void ensureGamificationCollectibleMeta();
-    }, delayMs);
-}
-
-async function ensureGamificationCollectibleMeta() {
-    if (collectibleHydrationPromise) return collectibleHydrationPromise;
-    if (typeof getMovieFilterMeta !== 'function' && typeof getCollectionDetails !== 'function') return false;
-
-    const targets = getPendingCollectibleHydrationTargets();
-    if (!targets.moviesNeedingMeta.length && !targets.collectionsNeedingDetails.length) {
-        const g = getGamificationState();
-        if (!g.counters.ticketsSeeded) {
-            evaluateGamification({ skipCollectibleToasts: true });
-        }
-        return false;
-    }
-
-    collectibleHydrationPromise = (async () => {
-        let libraryChanged = false;
-        let cacheChanged = false;
-
-        const movieBatch = targets.moviesNeedingMeta.slice(0, 24);
-        if (movieBatch.length && typeof getMovieFilterMeta === 'function') {
-            await mapPool(movieBatch, 5, async (movie) => {
-                const key = `movie:${movie.id_tmdb}`;
-                try {
-                    const meta = await getMovieFilterMeta(movie.id_tmdb);
-                    collectibleMetaAttemptCounts.set(key, 3);
-                    if (Array.isArray(meta?.paises) && !Array.isArray(movie.paises)) {
-                        movie.paises = [...meta.paises];
-                        libraryChanged = true;
-                    }
-                    if (meta && 'coleccion' in meta && movie.coleccion === undefined) {
-                        movie.coleccion = meta.coleccion ?? null;
-                        libraryChanged = true;
-                    }
-                    if (Array.isArray(meta?.generos) && meta.generos.length && !movie.generos?.length) {
-                        movie.generos = meta.generos;
-                        libraryChanged = true;
-                    }
-                    if (Number(meta?.runtime) > 0 && !(Number(movie.runtime) > 0)) {
-                        movie.runtime = Number(meta.runtime);
-                        libraryChanged = true;
-                    }
-                } catch (err) {
-                    const nextTries = err?.status === 404 ? 3 : ((collectibleMetaAttemptCounts.get(key) || 0) + 1);
-                    collectibleMetaAttemptCounts.set(key, nextTries);
-                    console.warn('[App] Meta saga película:', movie.titulo, err);
-                }
-            });
-        }
-
-        // Incluir las colecciones recién descubiertas en el lote de películas
-        const refreshedTargets = getPendingCollectibleHydrationTargets();
-        const colBatch = refreshedTargets.collectionsNeedingDetails.slice(0, 12);
-        if (colBatch.length && typeof getCollectionDetails === 'function') {
-            await mapPool(colBatch, 5, async (colId) => {
-                const key = `col:${colId}`;
-                try {
-                    const col = await getCollectionDetails(colId);
-                    collectibleMetaAttemptCounts.set(key, 3);
-                    if (col && Number(col.id) > 0) {
-                        setCachedSagaCollection(col);
-                        cacheChanged = true;
-                    }
-                } catch (err) {
-                    const nextTries = err?.status === 404 ? 3 : ((collectibleMetaAttemptCounts.get(key) || 0) + 1);
-                    collectibleMetaAttemptCounts.set(key, nextTries);
-                    console.warn('[App] Meta saga TMDB:', colId, err);
-                }
-            });
-        }
-
-        if (libraryChanged) {
-            saveLocalData();
-        }
-        if (libraryChanged || cacheChanged) {
-            const g = getGamificationState();
-            const isInitialBackfill = !g.counters.ticketsSeeded;
-            evaluateGamification({
-                silent: isInitialBackfill,
-                skipCollectibleToasts: isInitialBackfill,
-            });
-            if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements' && isGamificationEnabled()) {
-                renderProfileAchievements();
-            }
-            if (AppState.collectibleModalState?.kind === 'ticket') {
-                openVintageTicketModal(AppState.collectibleModalState.id);
-            }
-        } else {
-            const g = getGamificationState();
-            if (!g.counters.ticketsSeeded && !hasAnyPendingCollectibleMeta()) {
-                evaluateGamification({ silent: true, skipCollectibleToasts: true });
-            }
-            if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements' && isGamificationEnabled()) {
-                renderProfileAchievements();
-            }
-        }
-
-        if (hasAnyPendingCollectibleMeta()) {
-            const isViewingAchievements = AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements';
-            scheduleCollectibleMetaHydration(isViewingAchievements ? 250 : 900);
-        }
-        return libraryChanged || cacheChanged;
-    })().finally(() => {
-        collectibleHydrationPromise = null;
-    });
-
-    return collectibleHydrationPromise;
-}
-
-async function recheckVintageSagas() {
-    collectibleMetaAttemptCounts.clear();
-    const cache = loadSagaCollectionsCache();
-    for (const entry of Object.values(cache)) {
-        if (entry && typeof entry === 'object') {
-            entry.fetchedAt = 0;
-        }
-    }
-    saveSagaCollectionsCache(cache);
-
-    let resetNullCount = 0;
-    for (const m of (AppState.movies || [])) {
-        if (normalizeStatus(m.estado) !== 'completed') continue;
-        if (m.coleccion === null) {
-            delete m.coleccion;
-            resetNullCount += 1;
-        }
-    }
-    if (resetNullCount > 0) {
-        saveLocalData();
-    }
-
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements' && isGamificationEnabled()) {
-        renderProfileAchievements();
-    }
-    await ensureGamificationCollectibleMeta();
-    if (hasAnyPendingCollectibleMeta()) {
-        showToast('Analizando sagas de tu videoteca…', 'info');
-    } else {
-        showToast('Sagas cinematográficas actualizadas', 'success');
-    }
-}
-
-function computeGamificationMetrics() {
-    const g = getGamificationState();
-    const movies = AppState.movies || [];
-    const shows = AppState.shows || [];
-    const lists = AppState.lists || [];
-
-    let watchedMovies = 0;
-    let classicMoviesCount = 0;
-    let goldenAgeMoviesCount = 0;
-    let pre1960MoviesCount = 0;
-    let shortMoviesCount = 0;
-    let longMoviesCount = 0;
-    let epicRuntimeMoviesCount = 0;
-    let movieMinutesWatched = 0;
-    let reviewsWritten = 0;
-    let longReviewsCount = 0;
-    let ratedItems = 0;
-    let tenRatingsCount = 0;
-    let brutalRatingsCount = 0;
-    let highRatingsCount = 0;
-    let lowRatingsCount = 0;
-    let guiltyPleasureCount = 0;
-    let contrarianCount = 0;
-    let favoritesCount = 0;
-    let pendingItemsCount = 0;
-    const genreSet = new Set();
-    const movieDecades = new Set();
-    const genreCounts = {
-        animation: 0,
-        horror: 0,
-        scifi: 0,
-        comedy: 0,
-        documentary: 0,
-        action: 0,
-        thriller: 0,
-    };
-
-    const tallyGenreHits = (rawGenres) => {
-        const seen = new Set();
-        for (const rawGenre of (Array.isArray(rawGenres) ? rawGenres : [])) {
-            const norm = normalizeGamificationGenre(rawGenre);
-            if (!norm) continue;
-            genreSet.add(norm);
-            if (seen.has(norm)) continue;
-            seen.add(norm);
-            if (norm.includes('animac') || norm.includes('animation')) genreCounts.animation += 1;
-            if (norm.includes('terror') || norm.includes('horror')) genreCounts.horror += 1;
-            if (norm.includes('ciencia ficc') || norm.includes('sci-fi') || norm.includes('science fiction')) genreCounts.scifi += 1;
-            if (norm.includes('comedia') || norm.includes('comedy')) genreCounts.comedy += 1;
-            if (norm.includes('documental') || norm.includes('documentary')) genreCounts.documentary += 1;
-            if (norm.includes('acci') || norm.includes('action')) genreCounts.action += 1;
-            if (norm.includes('suspens') || norm.includes('thriller') || norm.includes('misteri')) genreCounts.thriller += 1;
-        }
-    };
-
-    const tallyRatingAndReview = (item) => {
-        const rev = String(item.critica || '').trim();
-        if (rev) {
-            reviewsWritten += 1;
-            if (rev.length >= 200) longReviewsCount += 1;
-        }
-        const score = Number(item.puntuacion);
-        const tmdb = Number(item.vote_average);
-        if (score > 0) {
-            ratedItems += 1;
-            if (score >= 10) tenRatingsCount += 1;
-            if (score <= 2) brutalRatingsCount += 1;
-            if (score >= 8) highRatingsCount += 1;
-            if (score <= 5) lowRatingsCount += 1;
-            if (tmdb > 0 && tmdb < 6.0 && score >= 8) guiltyPleasureCount += 1;
-            if (tmdb >= 8.0 && score <= 4) contrarianCount += 1;
-        }
-        if (item.favorito) favoritesCount += 1;
-    };
-
-    for (const m of movies) {
-        const st = normalizeStatus(m.estado);
-        if (st === 'pending') pendingItemsCount += 1;
-        const isDone = st === 'completed';
-        const runtime = Number(m.runtime);
-        if (isDone) {
-            watchedMovies += 1;
-            movieMinutesWatched += runtime > 0 ? runtime : 100;
-            if (runtime > 0 && runtime <= 85) shortMoviesCount += 1;
-            if (runtime >= 150) longMoviesCount += 1;
-            if (runtime >= 180) epicRuntimeMoviesCount += 1;
-            const year = Number(getItemYearString(m));
-            if (Number.isFinite(year) && year > 1880) {
-                if (year < 1990) classicMoviesCount += 1;
-                if (year < 1970) goldenAgeMoviesCount += 1;
-                if (year < 1960) pre1960MoviesCount += 1;
-                movieDecades.add(Math.floor(year / 10) * 10);
-            }
-            tallyGenreHits(m.generos);
-        }
-        tallyRatingAndReview(m);
-    }
-
-    let watchedEpisodes = 0;
-    let skippedEpisodesCount = 0;
-    let completedShows = 0;
-    let miniSeriesCompleted = 0;
-    let longCompletedShows = 0;
-    let epicCompletedShows = 0;
-    let watchingShowsCount = 0;
-    let standbyShowsCount = 0;
-    let droppedShowsCount = 0;
-    let seriesMinutesWatched = 0;
-    let maxHistoricalBinge = g.counters.maxSameDayBinge || 0;
-    let historicalNightOwls = g.counters.nightOwlCount || 0;
-    let historicalMidnight = g.counters.midnightSnackCount || 0;
-    let historicalEarly = g.counters.earlyBirdCount || 0;
-
-    for (const s of shows) {
-        const eps = Array.isArray(s.capitulos_vistos) ? s.capitulos_vistos : [];
-        const skipped = Array.isArray(s.capitulos_saltados) ? s.capitulos_saltados : [];
-        watchedEpisodes += eps.length;
-        skippedEpisodesCount += skipped.length;
-        seriesMinutesWatched += eps.length * getShowEpisodeRuntimeMinutes(s);
-        const st = normalizeStatus(s.estado);
-        if (st === 'pending') pendingItemsCount += 1;
-        if (st === 'watching') watchingShowsCount += 1;
-        if (st === 'standby') standbyShowsCount += 1;
-        if (st === 'dropped') droppedShowsCount += 1;
-        const isDone = st === 'completed';
-        if (isDone) {
-            completedShows += 1;
-            const regularSeasonsList = Array.isArray(s.temporadas)
-                ? s.temporadas.filter(t => !t.especial && Number(t.numero) > 0)
-                : [];
-            const regularSeasons = regularSeasonsList.length;
-            const totalRegularEps = regularSeasonsList.reduce(
-                (acc, t) => acc + (Number(t.episodio_count ?? t.episode_count) || 0),
-                0,
-            );
-            if (regularSeasons === 1 && ((totalRegularEps > 0 && totalRegularEps <= 10) || (totalRegularEps === 0 && eps.length > 0 && eps.length <= 10))) {
-                miniSeriesCompleted += 1;
-            }
-            if (regularSeasons >= 4) {
-                longCompletedShows += 1;
-            }
-            if (regularSeasons >= 5) {
-                epicCompletedShows += 1;
-            }
-        }
-        if (isDone || eps.length > 0) {
-            tallyGenreHits(s.generos);
-        }
-        tallyRatingAndReview(s);
-
-        if (s.capitulos_vistos_fecha && typeof s.capitulos_vistos_fecha === 'object') {
-            const perDay = new Map();
-            let nightOwlInShow = 0;
-            let midnightInShow = 0;
-            let earlyInShow = 0;
-            for (const iso of Object.values(s.capitulos_vistos_fecha)) {
-                if (!iso) continue;
-                const d = new Date(iso);
-                if (Number.isNaN(d.getTime())) continue;
-                const dayKey = getLocalDateKey(d);
-                perDay.set(dayKey, (perDay.get(dayKey) || 0) + 1);
-                const h = d.getHours();
-                if (h >= 1 && h < 6) nightOwlInShow += 1;
-                if (h >= 0 && h < 2) midnightInShow += 1;
-                if (h >= 6 && h < 9) earlyInShow += 1;
-            }
-            historicalNightOwls = Math.max(historicalNightOwls, nightOwlInShow);
-            historicalMidnight = Math.max(historicalMidnight, midnightInShow);
-            historicalEarly = Math.max(historicalEarly, earlyInShow);
-            for (const c of perDay.values()) {
-                if (c > maxHistoricalBinge) maxHistoricalBinge = c;
-            }
-        }
-    }
-
-    let maxListSize = 0;
-    for (const lst of lists) {
-        const len = Array.isArray(lst?.itemIds) ? lst.itemIds.length : 0;
-        if (len > maxListSize) maxListSize = len;
-    }
-
-    // Sincronizar también selectorCompletedKeys si un título ganador del Selector ya estaba completado
-    const winSet = new Set(g.counters.selectorWins || []);
-    const completedWinSet = new Set(g.counters.selectorCompletedKeys || []);
-    for (const key of winSet) {
-        const [tipo, idStr] = key.split(':');
-        const item = getLibraryItem(tipo, Number(idStr));
-        if (item && normalizeStatus(item.estado) === 'completed') {
-            completedWinSet.add(key);
-        }
-    }
-
-    return {
-        watchedMovies,
-        classicMoviesCount,
-        goldenAgeMoviesCount,
-        pre1960MoviesCount,
-        shortMoviesCount,
-        longMoviesCount,
-        epicRuntimeMoviesCount,
-        movieDecadesCount: movieDecades.size,
-        movieHoursWatched: Math.floor(movieMinutesWatched / 60),
-        totalHoursWatched: Math.floor((movieMinutesWatched + seriesMinutesWatched) / 60),
-        genreCounts,
-        watchedEpisodes,
-        skippedEpisodesCount,
-        completedShows,
-        miniSeriesCompleted,
-        longCompletedShows,
-        epicCompletedShows,
-        watchingShowsCount,
-        standbyShowsCount,
-        droppedShowsCount,
-        reviewsWritten,
-        longReviewsCount,
-        ratedItems,
-        tenRatingsCount,
-        brutalRatingsCount,
-        highRatingsCount,
-        lowRatingsCount,
-        guiltyPleasureCount,
-        contrarianCount,
-        favoritesCount,
-        pendingItemsCount,
-        customLists: lists.length,
-        maxListSize,
-        distinctWatchedGenres: genreSet.size,
-        maxSameDayBinge: maxHistoricalBinge,
-        nightOwlCount: historicalNightOwls,
-        midnightSnackCount: historicalMidnight,
-        earlyBirdCount: historicalEarly,
-        selectorPoolSize: (AppState.selectorItems || []).length,
-        selectorSpins: Math.max(0, Number(g.counters.selectorSpins) || 0),
-        selectorCompletedCount: completedWinSet.size,
-        twoExtremesAchieved: Boolean(g.counters.twoExtremesAchieved),
-        completedSagasCount: computeVintageTicketsProgress().completedSagasCount,
-    };
-}
-
-function getXpGapForLevel(level) {
-    const l = Math.max(1, Number(level) || 1);
-    return 160 + (l - 1) * 45 + Math.round(Math.pow(l - 1, 1.32) * 8);
-}
-
-function computeGamificationSummary(metrics = computeGamificationMetrics()) {
-    const g = getGamificationState();
-    const unlocked = g.unlockedAchievements || {};
-
-    let achievementXp = 0;
-    for (const ach of ACHIEVEMENTS_CATALOG) {
-        if (unlocked[ach.id]) {
-            achievementXp += ach.xp;
-        }
-    }
-
-    const breakdown = {
-        episodes: metrics.watchedEpisodes * 10,
-        movies: metrics.watchedMovies * 20,
-        completedShows: metrics.completedShows * 50,
-        reviews: metrics.reviewsWritten * 10,
-        ratings: metrics.ratedItems * 5,
-        lists: metrics.customLists * 15,
-        achievements: achievementXp,
-    };
-
-    const totalXp = Object.values(breakdown).reduce((sum, v) => sum + v, 0);
-
-    let level = 1;
-    let remaining = totalXp;
-    let nextLevelXp = getXpGapForLevel(level);
-    while (remaining >= nextLevelXp && level < 250) {
-        remaining -= nextLevelXp;
-        level += 1;
-        nextLevelXp = getXpGapForLevel(level);
-    }
-
-    let rank = GAMIFICATION_RANKS[0];
-    let nextRank = null;
-    for (let i = 0; i < GAMIFICATION_RANKS.length; i += 1) {
-        const candidate = GAMIFICATION_RANKS[i];
-        if (level >= candidate.minLevel) {
-            rank = candidate;
-            nextRank = GAMIFICATION_RANKS[i + 1] || null;
-        }
-    }
-
-    const pct = nextLevelXp > 0 ? Math.min(100, Math.round((remaining / nextLevelXp) * 100)) : 100;
-    const animal = {
-        id: rank.animalId,
-        name: rank.animalName,
-        icon: rank.animalIcon,
-    };
-
-    return {
-        totalXp,
-        level,
-        rank: rank.title,
-        rankMinLevel: rank.minLevel,
-        nextRank,
-        frameTier: rank.frame,
-        animal,
-        currentLevelXp: remaining,
-        nextLevelXp,
-        xpToNext: Math.max(0, nextLevelXp - remaining),
-        pct,
-        breakdown,
-        metrics,
-    };
-}
-
-const gamificationToastQueue = [];
-let gamificationToastActive = false;
-let gamificationToastHideTimer = null;
-let gamificationToastGapTimer = null;
-
-function clearGamificationToastQueue() {
-    gamificationToastQueue.length = 0;
-    gamificationToastActive = false;
-    clearTimeout(gamificationToastHideTimer);
-    clearTimeout(gamificationToastGapTimer);
-    const toast = document.getElementById('gamif-toast');
-    if (toast) {
-        toast.classList.add('hidden');
-        toast.classList.remove('is-visible', 'is-leaving', 'is-celebrate', 'is-levelup');
-    }
-}
-
-function queueGamificationToast(payload) {
-    if (!isGamificationEnabled()) return;
-    gamificationToastQueue.push(payload);
-    if (!gamificationToastActive) {
-        drainGamificationToastQueue();
-    }
-}
-
-function drainGamificationToastQueue() {
-    if (!isGamificationEnabled() || !gamificationToastQueue.length) {
-        gamificationToastActive = false;
-        return;
-    }
-    gamificationToastActive = true;
-    const item = gamificationToastQueue.shift();
-    const toast = document.getElementById('gamif-toast');
-    const iconEl = document.getElementById('gamif-toast-icon');
-    const kickerEl = document.getElementById('gamif-toast-kicker');
-    const titleEl = document.getElementById('gamif-toast-title');
-    const subEl = document.getElementById('gamif-toast-sub');
-    if (!toast || !iconEl || !kickerEl || !titleEl || !subEl) {
-        gamificationToastActive = false;
-        return;
-    }
-
-    iconEl.innerHTML = item.iconHtml || GAMIFICATION_BADGE_ICONS.trophy;
-    kickerEl.textContent = item.kicker || 'Logro desbloqueado';
-    titleEl.textContent = item.title || '';
-    subEl.textContent = item.subtitle || '';
-
-    toast.classList.remove('hidden', 'is-visible', 'is-leaving', 'is-celebrate', 'is-levelup');
-    if (item.kind === 'level') toast.classList.add('is-levelup');
-    if (areCelebrationEffectsEnabled()) toast.classList.add('is-celebrate');
-
-    requestAnimationFrame(() => {
-        toast.classList.add('is-visible');
-    });
-
-    clearTimeout(gamificationToastHideTimer);
-    gamificationToastHideTimer = setTimeout(() => {
-        toast.classList.add('is-leaving');
-        setTimeout(() => {
-            toast.classList.add('hidden');
-            toast.classList.remove('is-visible', 'is-leaving', 'is-celebrate', 'is-levelup');
-            gamificationToastGapTimer = setTimeout(() => {
-                drainGamificationToastQueue();
-            }, 260);
-        }, 220);
-    }, 3900);
-}
-
-function onGamificationToastClick() {
-    clearTimeout(gamificationToastHideTimer);
-    const toast = document.getElementById('gamif-toast');
-    if (toast) {
-        toast.classList.add('hidden');
-        toast.classList.remove('is-visible', 'is-leaving', 'is-celebrate', 'is-levelup');
-    }
-    gamificationToastActive = false;
-    if (gamificationToastQueue.length) {
-        gamificationToastGapTimer = setTimeout(drainGamificationToastQueue, 200);
-    }
-    if (isGamificationEnabled()) {
-        AppState.currentProfileTab = 'achievements';
-        switchTab('profile');
-    }
-}
-
-function getEffectiveGamificationTheme(summary = computeGamificationSummary()) {
-    if (!isGamificationEnabled()) return 'default';
-    const desired = getPreferences().gamificationTheme || 'default';
-    const unlocked = getGamificationState().unlockedAchievements || {};
-    const themeObj = GAMIFICATION_THEMES.find(t => t.id === desired);
-    if (themeObj && themeObj.isUnlocked(summary, unlocked)) {
-        return themeObj.id;
-    }
-    return 'default';
-}
-
-function getEffectivePosterStyle(summary = computeGamificationSummary()) {
-    if (!isGamificationEnabled()) return 'default';
-    const desired = getPreferences().posterStyle || 'default';
-    const unlocked = getGamificationState().unlockedAchievements || {};
-    const styleObj = GAMIFICATION_POSTER_STYLES.find(s => s.id === desired);
-    if (styleObj && styleObj.isUnlocked(summary, unlocked)) {
-        return styleObj.id;
-    }
-    return 'default';
-}
-
-function applyGamificationAppearance() {
-    const summary = computeGamificationSummary();
-    const themeId = getEffectiveGamificationTheme(summary);
-    const posterStyleId = getEffectivePosterStyle(summary);
-    const root = document.documentElement;
-
-    if (themeId === 'default') root.removeAttribute('data-theme');
-    else root.setAttribute('data-theme', themeId);
-
-    if (posterStyleId === 'default') root.removeAttribute('data-poster-style');
-    else root.setAttribute('data-poster-style', posterStyleId);
-
-    root.removeAttribute('data-detail-style');
-
-    const themeObj = GAMIFICATION_THEMES.find(t => t.id === themeId) || GAMIFICATION_THEMES[0];
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme && themeObj?.metaColor) {
-        metaTheme.setAttribute('content', themeObj.metaColor);
-    }
-    applySelectorSkinClass();
-}
-
-function applySelectorSkinClass() {
-    const pickerEl = document.getElementById('profile-picker-content');
-    if (!pickerEl) return;
-    pickerEl.removeAttribute('data-selector-skin');
-    pickerEl.classList.toggle('is-celebrating', areCelebrationEffectsEnabled());
-}
-
-function evaluateGamification(options = {}) {
-    const silent = Boolean(options.silent);
-    const skipSave = Boolean(options.skipSave);
-    const skipCollectibleToasts = Boolean(options.skipCollectibleToasts);
-    const g = getGamificationState();
-    const ticketsProgress = computeVintageTicketsProgress();
-    const metrics = computeGamificationMetrics();
-    const prevSummary = computeGamificationSummary(metrics);
-    const prevUnlockedThemes = new Set(
-        GAMIFICATION_THEMES.filter(t => t.isUnlocked(prevSummary, g.unlockedAchievements)).map(t => t.id),
-    );
-    const prevUnlockedPosters = new Set(
-        GAMIFICATION_POSTER_STYLES.filter(p => p.isUnlocked(prevSummary, g.unlockedAchievements)).map(p => p.id),
-    );
-    const prevUnlockedWrapped = new Set(
-        WRAPPED_STYLE_TIERS.filter(w => w.isUnlocked(prevSummary)).map(w => w.id),
-    );
-
-    const prevSagaSet = new Set(g.counters.completedSagas || []);
-    const newlyCompletedSagas = [];
-    let collectiblesChanged = false;
-
-    for (const ticket of ticketsProgress.completedTickets) {
-        if (!prevSagaSet.has(ticket.id)) {
-            prevSagaSet.add(ticket.id);
-            newlyCompletedSagas.push(ticket);
-            collectiblesChanged = true;
-        }
-    }
-
-    const wasSeeded = Boolean(g.counters.ticketsSeeded);
-    if (collectiblesChanged) {
-        g.counters.completedSagas = [...prevSagaSet].slice(0, 250);
-    }
-    if (!wasSeeded && !hasAnyPendingCollectibleMeta()) {
-        g.counters.ticketsSeeded = true;
-        collectiblesChanged = true;
-    }
-
-    const newlyUnlocked = [];
-    const ts = nowIso();
-    for (const ach of ACHIEVEMENTS_CATALOG) {
-        if (g.unlockedAchievements[ach.id]) continue;
-        const val = ach.value(metrics);
-        if (val >= ach.target) {
-            g.unlockedAchievements[ach.id] = ts;
-            newlyUnlocked.push(ach);
-        }
-    }
-
-    const nextSummary = computeGamificationSummary(metrics);
-    const prevLevel = Math.max(1, Number(g.lastKnownLevel) || 1);
-    const leveledUp = nextSummary.level > prevLevel;
-
-    if (newlyUnlocked.length > 0 || collectiblesChanged || nextSummary.level !== g.lastKnownLevel) {
-        g.lastKnownLevel = nextSummary.level;
-        g.updatedAt = ts;
-        if (!skipSave) {
-            saveLocalData();
-        }
-    }
-
-    if (!silent && !skipCollectibleToasts && hasAnyPendingCollectibleMeta()) {
-        scheduleCollectibleMetaHydration(200);
-    }
-
-    if (!silent && isGamificationEnabled()) {
-        if (wasSeeded && !skipCollectibleToasts) {
-            for (const ticket of newlyCompletedSagas.slice(0, 2)) {
-                queueGamificationToast({
-                    kind: 'achievement',
-                    iconHtml: GAMIFICATION_BADGE_ICONS.ticket,
-                    kicker: 'Colección completada',
-                    title: ticket.name,
-                    subtitle: `Colección completada (${ticket.watchedCount}/${ticket.totalReleased})`,
-                });
-            }
-        }
-
-        for (const ach of newlyUnlocked) {
-            queueGamificationToast({
-                kind: 'achievement',
-                iconHtml: GAMIFICATION_BADGE_ICONS[ach.icon] || GAMIFICATION_BADGE_ICONS.trophy,
-                kicker: `Logro desbloqueado · +${ach.xp} XP`,
-                title: ach.title,
-                subtitle: ach.desc,
-            });
-        }
-
-        if (leveledUp) {
-            const newTheme = GAMIFICATION_THEMES.find(
-                t => !prevUnlockedThemes.has(t.id) && t.isUnlocked(nextSummary, g.unlockedAchievements),
-            );
-            const newPoster = GAMIFICATION_POSTER_STYLES.find(
-                p => !prevUnlockedPosters.has(p.id) && p.isUnlocked(nextSummary, g.unlockedAchievements),
-            );
-            const newWrapped = WRAPPED_STYLE_TIERS.find(
-                w => !prevUnlockedWrapped.has(w.id) && w.isUnlocked(nextSummary),
-            );
-            const animalChanged = nextSummary.animal?.id !== prevSummary.animal?.id;
-            const rewardNote = animalChanged
-                ? `Nuevo rango y bestia: ${nextSummary.animal.name}`
-                : (newTheme
-                    ? `Nuevo tema: ${newTheme.label}`
-                    : (newPoster
-                        ? `Nuevo acabado de pósters: ${newPoster.label}`
-                        : (newWrapped
-                            ? `Nuevo estilo Wrapped: ${newWrapped.label}`
-                            : nextSummary.rank)));
-
-            queueGamificationToast({
-                kind: 'level',
-                iconHtml: nextSummary.animal?.icon || GAMIFICATION_BADGE_ICONS.star,
-                kicker: `Nivel ${nextSummary.level} · ${nextSummary.animal?.name || ''}`,
-                title: nextSummary.rank,
-                subtitle: rewardNote,
-            });
-        }
-    }
-
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements' && isGamificationEnabled()) {
-        renderProfileAchievements();
-    }
-    return nextSummary;
-}
-
-function selectGamificationTheme(themeId) {
-    if (!isGamificationEnabled()) return;
-    const summary = computeGamificationSummary();
-    const unlocked = getGamificationState().unlockedAchievements || {};
-    const themeObj = GAMIFICATION_THEMES.find(t => t.id === themeId);
-    if (!themeObj) return;
-    if (!themeObj.isUnlocked(summary, unlocked)) {
-        showToast(`Se desbloquea con: ${themeObj.unlockLabel}`, 'info');
-        return;
-    }
-    updatePreference('gamificationTheme', themeObj.id);
-    showToast(`Tema aplicado: ${themeObj.label}`, 'success');
-}
-
-function selectPosterStyle(styleId) {
-    if (!isGamificationEnabled()) return;
-    const summary = computeGamificationSummary();
-    const unlocked = getGamificationState().unlockedAchievements || {};
-    const styleObj = GAMIFICATION_POSTER_STYLES.find(s => s.id === styleId);
-    if (!styleObj) return;
-    if (!styleObj.isUnlocked(summary, unlocked)) {
-        showToast(`Se desbloquea con: ${styleObj.unlockLabel}`, 'info');
-        return;
-    }
-    updatePreference('posterStyle', styleObj.id);
-    showToast(`Acabado de pósters: ${styleObj.label}`, 'success');
-}
-
-function setAchievementsFilter(filter) {
-    const valid = filter === 'unlocked' || filter === 'locked' ? filter : 'all';
-    AppState.achievementsFilter = valid;
-    AppState.achievementsExpanded = false;
-    renderProfileAchievements();
-}
-
-function setAchievementsCategory(category) {
-    const valid = ['all', 'movies', 'tv', 'critic', 'habits'].includes(category) ? category : 'all';
-    AppState.achievementsCategory = valid;
-    AppState.achievementsExpanded = false;
-    renderProfileAchievements();
-}
-
-function toggleAchievementsExpanded() {
-    AppState.achievementsExpanded = !Boolean(AppState.achievementsExpanded);
-    renderProfileAchievements();
-}
-
-function toggleRewardsExpanded() {
-    AppState.rewardsExpanded = !Boolean(AppState.rewardsExpanded);
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
-        renderProfileAchievements();
-    }
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'settings') {
-        renderSettings();
-    }
-}
-
-function toggleTicketsExpanded() {
-    AppState.ticketsExpanded = !Boolean(AppState.ticketsExpanded);
-    renderProfileAchievements();
-}
-
-function toggleWrappedExpanded() {
-    AppState.wrappedExpanded = !Boolean(AppState.wrappedExpanded);
-    renderProfileAchievements();
-}
-
-function openWrappedSectionFromStats() {
-    openWrappedGenerator({ focus: 'overview' });
-}
-
-// ── ESTUDIOS Y NIVELES DE PERSONALIZACIÓN WRAPPED ──
-const WRAPPED_STYLE_TIERS = [
-    {
-        id: 'simple',
-        label: 'Esencial',
-        kicker: 'Diseño simple',
-        desc: 'Fondo oscuro limpio, tipografía clara y cifras directas.',
-        minLevel: 1,
-        unlockLabel: 'Incluido',
-        supportsBanner: false,
-        swatch: { bg1: '#111216', bg2: '#0c0d10', accent: '#e4e4e7', accent2: '#71717a' },
-        isUnlocked: () => true,
-    },
-    {
-        id: 'editorial',
-        label: 'Editorial',
-        kicker: 'Doble tono',
-        desc: 'Cabecera enmarcada, acento de color y bloques simétricos.',
-        minLevel: 15,
-        unlockLabel: 'Nivel 15',
-        supportsBanner: false,
-        swatch: { bg1: '#161b26', bg2: '#0b0e14', accent: '#38bdf8', accent2: '#94a3b8' },
-        isUnlocked: summary => summary.level >= 15,
-    },
-    {
-        id: 'kinetic',
-        label: 'Cinético',
-        kicker: 'Estilo festival',
-        desc: 'Curvas dinámicas, focos radiales y trama de puntos.',
-        minLevel: 30,
-        unlockLabel: 'Nivel 30',
-        supportsBanner: false,
-        swatch: { bg1: '#1a0814', bg2: '#310f28', accent: '#fb7185', accent2: '#c084fc' },
-        isUnlocked: summary => summary.level >= 30,
-    },
-    {
-        id: 'prisma',
-        label: 'Prisma',
-        kicker: 'Cristal aurora',
-        desc: 'Degradado multicapa brillante con paneles translúcidos.',
-        minLevel: 50,
-        unlockLabel: 'Nivel 50',
-        supportsBanner: false,
-        swatch: { bg1: '#051a16', bg2: '#131036', accent: '#34d399', accent2: '#38bdf8' },
-        isUnlocked: summary => summary.level >= 50,
-    },
-    {
-        id: 'banner',
-        label: 'Cine Banner',
-        kicker: 'Fondo personalizado',
-        desc: 'Coloca el banner oficial de tu serie o película favorita.',
-        minLevel: 70,
-        unlockLabel: 'Nivel 70',
-        supportsBanner: true,
-        swatch: { bg1: '#1c1008', bg2: '#2c150c', accent: '#fbbf24', accent2: '#fb7185' },
-        isUnlocked: summary => summary.level >= 70,
-    },
-    {
-        id: 'legend_banner',
-        label: 'Edición Leyenda',
-        kicker: 'Banner + Oro',
-        desc: 'Banner cinematográfico con doble marco oro y platino.',
-        minLevel: 100,
-        unlockLabel: 'Nivel 100',
-        supportsBanner: true,
-        swatch: { bg1: '#120b1d', bg2: '#241738', accent: '#f5c478', accent2: '#bae6fd' },
-        isUnlocked: summary => summary.level >= 100,
-    },
-];
-
-const WRAPPED_FOCUS_OPTIONS = [
-    { id: 'overview', label: 'Resumen', title: 'Tu Resumen en Pantalla', kicker: 'Resumen general' },
-    { id: 'series', label: 'Series', title: 'Modo Maratón', kicker: 'Universo series' },
-    { id: 'cinema', label: 'Cine', title: 'Gran Pantalla', kicker: 'Tu filmoteca' },
-    { id: 'genres', label: 'Géneros', title: 'ADN Cinéfilo', kicker: 'Géneros y épocas' },
-    { id: 'critic', label: 'Crítica', title: 'Paladar de Crítico', kicker: 'Criterio y gustos' },
-    { id: 'legend', label: 'Trayectoria', title: 'Edición Leyenda', kicker: 'Progreso y logros' },
-];
-
-const WRAPPED_PALETTES = [
-    { id: 'graphite', label: 'Grafito', minLevel: 1, bg1: '#121318', bg2: '#090a0d', accent: '#f4f4f5', accent2: '#a1a1aa' },
-    { id: 'lime', label: 'Lima', minLevel: 1, bg1: '#0b140d', bg2: '#152a16', accent: '#bef264', accent2: '#22c55e' },
-    { id: 'crimson', label: 'Carmesí', minLevel: 15, bg1: '#1a0814', bg2: '#310f28', accent: '#fb7185', accent2: '#c084fc' },
-    { id: 'electric', label: 'Eléctrico', minLevel: 15, bg1: '#061120', bg2: '#0b2540', accent: '#38bdf8', accent2: '#2dd4bf' },
-    { id: 'emerald', label: 'Esmeralda', minLevel: 30, bg1: '#051510', bg2: '#0a2920', accent: '#34d399', accent2: '#a3e635' },
-    { id: 'imperial', label: 'Oro Real', minLevel: 50, bg1: '#0e0918', bg2: '#221536', accent: '#f5c478', accent2: '#bae6fd' },
-];
-
-let activeWrappedModalState = null;
-const wrappedImageCache = new Map();
-const wrappedBannerCandidatesMap = new Map();
-let wrappedBannerSearchTimer = null;
-let wrappedRenderSeq = 0;
-
-function extractTmdbImagePath(url) {
-    const raw = String(url || '').trim();
-    if (!raw) return '';
-    const match = raw.match(/https?:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)(\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))/i);
-    if (match) return match[1];
-    if (/^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(raw)) return raw;
-    return '';
-}
-
-function getWrappedBannerProxyUrl(rawUrl, size = 'w1280') {
-    const tmdbPath = extractTmdbImagePath(rawUrl);
-    if (tmdbPath) {
-        return `/api/tmdb-image?path=${encodeURIComponent(tmdbPath)}&size=${encodeURIComponent(size)}`;
-    }
-    return safeUrl(rawUrl);
-}
-
-function loadWrappedBannerImage(bannerObj) {
-    const rawUrl = bannerObj?.backdrop || bannerObj?.portada || '';
-    if (!rawUrl) return Promise.resolve(null);
-    const preferredSize = bannerObj?.backdrop ? 'w1280' : 'w780';
-    const proxyUrl = getWrappedBannerProxyUrl(rawUrl, preferredSize);
-    if (!proxyUrl) return Promise.resolve(null);
-
-    if (wrappedImageCache.has(proxyUrl)) {
-        return wrappedImageCache.get(proxyUrl);
-    }
-
-    const loadSingle = (src, useCors) => new Promise((resolve) => {
-        const img = new Image();
-        if (useCors) img.crossOrigin = 'anonymous';
-        const timer = setTimeout(() => resolve(null), 9000);
-        img.onload = () => {
-            clearTimeout(timer);
-            resolve(img.naturalWidth > 0 ? img : null);
-        };
-        img.onerror = () => {
-            clearTimeout(timer);
-            resolve(null);
-        };
-        img.src = src;
-    });
-
-    const promise = (async () => {
-        const proxied = await loadSingle(proxyUrl, false);
-        if (proxied) return proxied;
-        const directUrl = safeUrl(rawUrl);
-        if (directUrl && directUrl !== proxyUrl) {
-            return loadSingle(directUrl, true);
-        }
-        return null;
-    })();
-
-    wrappedImageCache.set(proxyUrl, promise);
-    return promise;
-}
-
-function drawCoverImage(ctx, img, dx, dy, dw, dh) {
-    const iw = img.naturalWidth || img.width;
-    const ih = img.naturalHeight || img.height;
-    if (!iw || !ih) return;
-    const targetRatio = dw / dh;
-    const imgRatio = iw / ih;
-    let sx = 0;
-    let sy = 0;
-    let sw = iw;
-    let sh = ih;
-    if (imgRatio > targetRatio) {
-        sw = ih * targetRatio;
-        sx = (iw - sw) / 2;
-    } else {
-        sh = iw / targetRatio;
-        sy = (ih - sh) * 0.35;
-    }
-    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
-}
-
-function getWrappedLibraryBannerCandidates(query = '') {
-    const q = normalizeSearchText(query);
-    const combined = [
-        ...(AppState.shows || []).map(item => ({ ...item, tipo: 'tv' })),
-        ...(AppState.movies || []).map(item => ({ ...item, tipo: 'movie' })),
-    ];
-
-    const list = [];
-    for (const item of combined) {
-        const img = item.backdrop || item.portada;
-        if (!img) continue;
-        const title = String(item.titulo || item.nombre || '').trim();
-        if (!title) continue;
-        if (q && !normalizeSearchText(title).includes(q)) continue;
-        const st = normalizeStatus(item.estado);
-        const score = (item.favorito ? 100 : 0)
-            + (item.backdrop ? 40 : 0)
-            + (Number(item.puntuacion) || 0) * 3
-            + (st === 'completed' || st === 'watching' ? 15 : 0);
-        const key = `${item.tipo}:${item.id_tmdb}`;
-        const entry = {
-            key,
-            id_tmdb: Number(item.id_tmdb),
-            tipo: item.tipo,
-            title,
-            backdrop: item.backdrop || null,
-            portada: item.portada || null,
-            thumb: getWrappedBannerProxyUrl(item.backdrop || item.portada, 'w500') || safeUrl(item.backdrop || item.portada),
-            score,
-            source: 'library',
-        };
-        wrappedBannerCandidatesMap.set(key, entry);
-        list.push(entry);
-    }
-
-    list.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, 'es'));
-    return list;
-}
-
-function isIsoDateInYear(iso, targetYear) {
-    if (!iso) return false;
-    const d = new Date(iso);
-    return !Number.isNaN(d.getTime()) && d.getFullYear() === targetYear;
-}
-
-function computeWrappedStatsData(period = 'year') {
-    const normalizedPeriod = period === 'all' ? 'all' : 'year';
-    const isYearMode = normalizedPeriod === 'year';
-    const metrics = computeGamificationMetrics();
-    const summary = computeGamificationSummary(metrics);
-    const unlockedMap = getGamificationState().unlockedAchievements || {};
-    const unlockedBadges = ACHIEVEMENTS_CATALOG.filter(a => Boolean(unlockedMap[a.id])).length;
-    const totalBadges = ACHIEVEMENTS_CATALOG.length;
-    const now = new Date();
-    const curYear = now.getFullYear();
-
-    let seriesMinutes = 0;
-    let watchedEpisodes = 0;
-    let epsThisYear = 0;
-    let completedShows = 0;
-    let activeShowsCount = 0;
-    let maxSameDayBingeThisYear = 0;
-    const bingeDayCounts = new Map();
-
-    let watchedMovies = 0;
-    const watchedMovieIdsInPeriod = new Set();
-    let movieMinutes = 0;
-    let movieRuntimeSum = 0;
-    let movieRuntimeCount = 0;
-
-    let scoreSum = 0;
-    let scoreCount = 0;
-    let ratedItems = 0;
-    let tenRatingsCount = 0;
-    let reviewsWritten = 0;
-    let favoritesCount = 0;
-
-    const genreCounts = new Map();
-    const decadeCounts = new Map();
-
-    const addGenres = (rawList) => {
-        for (const g of (Array.isArray(rawList) ? rawList : [])) {
-            const name = String(g?.name || g || '').trim();
-            if (!name) continue;
-            genreCounts.set(name, (genreCounts.get(name) || 0) + 1);
-        }
-    };
-
-    const tallyCriticStats = (item) => {
-        const sc = Number(item.puntuacion);
-        if (Number.isFinite(sc) && sc > 0) {
-            scoreSum += sc;
-            scoreCount += 1;
-            ratedItems += 1;
-            if (sc >= 10) tenRatingsCount += 1;
-        }
-        if (String(item.critica || '').trim()) {
-            reviewsWritten += 1;
-        }
-        if (item.favorito) {
-            favoritesCount += 1;
-        }
-    };
-
-    for (const s of (AppState.shows || [])) {
-        const eps = Array.isArray(s.capitulos_vistos) ? s.capitulos_vistos : [];
-        const datesMap = (s.capitulos_vistos_fecha && typeof s.capitulos_vistos_fecha === 'object')
-            ? s.capitulos_vistos_fecha
-            : {};
-        const datedKeys = Object.keys(datesMap);
-        const hasEpisodeDates = datedKeys.length > 0;
-        const runtime = getShowEpisodeRuntimeMinutes(s);
-        const isShowCompleted = normalizeStatus(s.estado) === 'completed';
-
-        let epsInCurYearForShow = 0;
-        let latestEpMs = 0;
-
-        if (hasEpisodeDates) {
-            for (const epId of eps) {
-                const iso = datesMap[epId];
-                if (!iso) continue;
-                const d = new Date(iso);
-                const ms = d.getTime();
-                if (Number.isNaN(ms)) continue;
-                if (ms > latestEpMs) latestEpMs = ms;
-                if (d.getFullYear() === curYear) {
-                    epsInCurYearForShow += 1;
-                    epsThisYear += 1;
-                    const dayKey = getLocalDateKey(d);
-                    if (dayKey) {
-                        const nextCount = (bingeDayCounts.get(dayKey) || 0) + 1;
-                        bingeDayCounts.set(dayKey, nextCount);
-                        if (nextCount > maxSameDayBingeThisYear) {
-                            maxSameDayBingeThisYear = nextCount;
-                        }
-                    }
-                }
-            }
-        } else if (eps.length > 0 && isIsoDateInYear(s.updatedAt, curYear)) {
-            epsInCurYearForShow = eps.length;
-            epsThisYear += eps.length;
-        }
-
-        const epsCount = isYearMode ? epsInCurYearForShow : eps.length;
-        watchedEpisodes += epsCount;
-        seriesMinutes += epsCount * runtime;
-
-        const completedInCurYear = isShowCompleted && (
-            hasEpisodeDates
-                ? (latestEpMs > 0 ? new Date(latestEpMs).getFullYear() === curYear : isIsoDateInYear(s.updatedAt, curYear))
-                : isIsoDateInYear(s.updatedAt, curYear)
-        );
-        const showCompletedInPeriod = isYearMode ? completedInCurYear : isShowCompleted;
-        if (showCompletedInPeriod) completedShows += 1;
-
-        const showActiveInPeriod = !isYearMode
-            ? (isShowCompleted || eps.length > 0)
-            : (epsInCurYearForShow > 0 || completedInCurYear);
-
-        if (showActiveInPeriod) {
-            activeShowsCount += 1;
-            addGenres(s.generos);
-        }
-
-        if (!isYearMode || showActiveInPeriod || isIsoDateInYear(s.updatedAt, curYear)) {
-            tallyCriticStats(s);
-        }
-    }
-
-    for (const m of (AppState.movies || [])) {
-        const isCompleted = normalizeStatus(m.estado) === 'completed';
-        const watchIso = m.fecha_visto || m.updatedAt;
-        const watchedInPeriod = isCompleted && (!isYearMode || isIsoDateInYear(watchIso, curYear));
-
-        if (watchedInPeriod) {
-            watchedMovies += 1;
-            if (Number(m.id_tmdb) > 0) watchedMovieIdsInPeriod.add(Number(m.id_tmdb));
-            const rt = Number(m.runtime);
-            movieMinutes += rt > 0 ? rt : 100;
-            if (rt > 0) {
-                movieRuntimeSum += rt;
-                movieRuntimeCount += 1;
-            }
-            addGenres(m.generos);
-            const yNum = Number(getItemYearString(m));
-            if (Number.isFinite(yNum) && yNum >= 1900) {
-                const dec = Math.floor(yNum / 10) * 10;
-                decadeCounts.set(dec, (decadeCounts.get(dec) || 0) + 1);
-            }
-        }
-
-        if (!isYearMode || watchedInPeriod || isIsoDateInYear(m.updatedAt, curYear)) {
-            tallyCriticStats(m);
-        }
-    }
-
-    let completedSagasCount = metrics.completedSagasCount;
-    if (isYearMode) {
-        const { completedTickets } = computeVintageTicketsProgress();
-        completedSagasCount = (completedTickets || []).filter(ticket =>
-            (ticket.parts || []).some(part => watchedMovieIdsInPeriod.has(Number(part.id_tmdb))),
-        ).length;
-    }
-
-    const totalMinutes = seriesMinutes + movieMinutes;
-    const totalHours = Math.floor(totalMinutes / 60);
-    const movieHours = Math.floor(movieMinutes / 60);
-    const seriesHours = Math.floor(seriesMinutes / 60);
-    const avgMovieRuntime = movieRuntimeCount > 0
-        ? Math.round(movieRuntimeSum / movieRuntimeCount)
-        : (watchedMovies > 0 ? Math.round(movieMinutes / watchedMovies) : 0);
-
-    const topGenres = [...genreCounts.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
-        .slice(0, 4);
-    const topGenreName = topGenres[0]?.[0] || '';
-    const topDecadeEntry = [...decadeCounts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
-    const topDecadeLabel = topDecadeEntry ? `${topDecadeEntry[0]}s` : '';
-    const avgRatingLabel = scoreCount > 0 ? (scoreSum / scoreCount).toFixed(1) : '';
-    const maxSameDayBinge = isYearMode ? maxSameDayBingeThisYear : metrics.maxSameDayBinge;
-
-    return {
-        year: curYear,
-        period: normalizedPeriod,
-        totalHours,
-        totalDays: Math.max(0, Math.round(totalHours / 24)),
-        totalDurationLabel: formatWatchDuration(totalMinutes),
-        movieHours,
-        seriesHours,
-        watchedMovies,
-        watchedEpisodes,
-        completedShows,
-        activeShowsCount,
-        epsThisYear,
-        maxSameDayBinge,
-        avgMovieRuntime,
-        completedSagasCount,
-        topGenres,
-        topGenreName,
-        topDecadeLabel,
-        distinctGenres: isYearMode ? genreCounts.size : metrics.distinctWatchedGenres,
-        avgRatingLabel,
-        ratedItems,
-        reviewsWritten,
-        favoritesCount,
-        tenRatingsCount,
-        level: summary.level,
-        rank: summary.rank,
-        animalName: summary.animal?.name || '',
-        totalXp: summary.totalXp,
-        unlockedBadges,
-        totalBadges,
-    };
-}
-
-function drawRoundedRectPath(ctx, x, y, w, h, r) {
-    const rad = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + rad, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rad);
-    ctx.arcTo(x + w, y + h, x, y + h, rad);
-    ctx.arcTo(x, y + h, x, y, rad);
-    ctx.arcTo(x, y, x + w, y, rad);
-    ctx.closePath();
-}
-
-function fitCanvasFontSize(ctx, text, maxWidth, startSize, minSize, weight = '800', family = '"Plus Jakarta Sans", system-ui, sans-serif') {
-    let size = startSize;
-    while (size > minSize) {
-        ctx.font = `${weight} ${size}px ${family}`;
-        if (ctx.measureText(text).width <= maxWidth) return size;
-        size -= 4;
-    }
-    return minSize;
-}
-
-function buildWrappedContentPayload(focusId, data) {
-    const focus = WRAPPED_FOCUS_OPTIONS.find(f => f.id === focusId) || WRAPPED_FOCUS_OPTIONS[0];
-    const isYear = data.period !== 'all';
-    const scopeTag = isYear ? `en ${data.year}` : 'en total';
-    let heroText = '';
-    let heroLabel = '';
-    let rows = [];
-    let genreBars = null;
-
-    if (focus.id === 'overview') {
-        heroText = `${data.totalHours.toLocaleString('es-ES')} h`;
-        heroLabel = isYear
-            ? `En pantalla en ${data.year} (${data.totalDays} días completos)`
-            : `En pantalla (${data.totalDays} días completos viendo cine y series)`;
-        rows = [
-            { label: 'Películas vistas', val: `${data.watchedMovies.toLocaleString('es-ES')}` },
-            { label: 'Episodios vistos', val: `${data.watchedEpisodes.toLocaleString('es-ES')}` },
-            { label: 'Series completadas', val: `${data.completedShows.toLocaleString('es-ES')}` },
-            { label: 'Experiencia acumulada', val: `${data.totalXp.toLocaleString('es-ES')} XP` },
-        ];
-    } else if (focus.id === 'genres') {
-        heroText = data.topGenreName || 'Sin datos';
-        heroLabel = `Tu género #1 ${scopeTag} · ${data.distinctGenres} géneros explorados`;
-        genreBars = data.topGenres;
-        rows = [
-            { label: 'Década favorita', val: data.topDecadeLabel || 'Variada' },
-            { label: 'Colecciones completadas', val: `${data.completedSagasCount}` },
-        ];
-    } else if (focus.id === 'series') {
-        heroText = `${data.watchedEpisodes.toLocaleString('es-ES')}`;
-        heroLabel = `Episodios vistos ${scopeTag} · ${data.seriesHours.toLocaleString('es-ES')} horas en series`;
-        rows = [
-            { label: 'Series completadas al 100%', val: `${data.completedShows}` },
-            isYear
-                ? { label: `Series vistas en ${data.year}`, val: `${data.activeShowsCount}` }
-                : { label: `Episodios vistos en ${data.year}`, val: `${data.epsThisYear.toLocaleString('es-ES')}` },
-            { label: 'Récord en un solo día', val: `${data.maxSameDayBinge} ep.` },
-            { label: 'Tiempo dedicado', val: `${data.seriesHours.toLocaleString('es-ES')} h` },
-        ];
-    } else if (focus.id === 'cinema') {
-        heroText = `${data.watchedMovies.toLocaleString('es-ES')}`;
-        heroLabel = `Películas vistas ${scopeTag} · ${data.movieHours.toLocaleString('es-ES')} horas de cine`;
-        rows = [
-            { label: 'Duración media', val: data.avgMovieRuntime > 0 ? `${data.avgMovieRuntime} min` : '—' },
-            { label: 'Colecciones completadas', val: `${data.completedSagasCount}` },
-            { label: 'Década predilecta', val: data.topDecadeLabel || '—' },
-            { label: 'Horas de proyección', val: `${data.movieHours.toLocaleString('es-ES')} h` },
-        ];
-    } else if (focus.id === 'critic') {
-        heroText = data.avgRatingLabel ? `${data.avgRatingLabel} ★` : '—';
-        heroLabel = isYear
-            ? `Tu nota media en ${data.year} entre películas y series`
-            : 'Tu nota media global entre películas y series';
-        rows = [
-            { label: 'Títulos puntuados', val: `${data.ratedItems}` },
-            { label: 'Obras maestras (10★)', val: `${data.tenRatingsCount}` },
-            { label: 'Reseñas y notas escritas', val: `${data.reviewsWritten}` },
-            { label: 'Favoritos guardados', val: `${data.favoritesCount}` },
-        ];
-    } else {
-        heroText = `Nivel ${data.level}`;
-        heroLabel = `${data.rank} · ${data.animalName}`;
-        rows = [
-            { label: isYear ? `Horas en pantalla (${data.year})` : 'Horas totales en pantalla', val: `${data.totalHours.toLocaleString('es-ES')} h` },
-            { label: 'Insignias desbloqueadas', val: `${data.unlockedBadges}/${data.totalBadges}` },
-            { label: isYear ? `Películas + Series (${data.year})` : 'Películas + Series cerradas', val: `${data.watchedMovies + data.completedShows}` },
-            { label: 'Puntos de experiencia', val: `${data.totalXp.toLocaleString('es-ES')} XP` },
-        ];
-    }
-
-    return { focus, heroText, heroLabel, rows, genreBars };
-}
-
-async function renderWrappedCardCanvas(options, data) {
-    const W = 1080;
-    const H = 1440;
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return canvas;
-
-    const styleTier = WRAPPED_STYLE_TIERS.find(s => s.id === options.styleId) || WRAPPED_STYLE_TIERS[0];
-    const palette = WRAPPED_PALETTES.find(p => p.id === options.paletteId) || WRAPPED_PALETTES[0];
-    const { focus, heroText, heroLabel, rows, genreBars } = buildWrappedContentPayload(options.focusId, data);
-    const fontSans = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    const fontMono = '"JetBrains Mono", ui-monospace, monospace';
-
-    const styleId = styleTier.id;
-    const isSimple = styleId === 'simple';
-    const isEditorial = styleId === 'editorial';
-    const isKinetic = styleId === 'kinetic';
-    const isPrisma = styleId === 'prisma';
-    const isBannerStyle = styleTier.supportsBanner;
-    const isLegendBanner = styleId === 'legend_banner';
-
-    let bannerImg = null;
-    if (isBannerStyle && options.banner) {
-        bannerImg = await loadWrappedBannerImage(options.banner);
-    }
-
-    // ── 1. BACKGROUND LAYER (evoluciona drásticamente del nivel 1 al 100) ──
-    if (isSimple) {
-        ctx.fillStyle = palette.id === 'lime' ? '#0b120c' : '#111216';
-        ctx.fillRect(0, 0, W, H);
-    } else if (isEditorial) {
-        const g = ctx.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, palette.bg1);
-        g.addColorStop(1, '#09090c');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-    } else {
-        const g = ctx.createLinearGradient(0, 0, W, H);
-        g.addColorStop(0, palette.bg1);
-        g.addColorStop(0.55, palette.bg2);
-        g.addColorStop(1, '#070709');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-    }
-
-    // Visual effects by tier
-    if (isKinetic || isPrisma) {
-        ctx.save();
-        const orb1 = ctx.createRadialGradient(W * 0.85, H * 0.16, 40, W * 0.85, H * 0.16, 560);
-        orb1.addColorStop(0, palette.accent);
-        orb1.addColorStop(1, 'transparent');
-        ctx.globalAlpha = isPrisma ? 0.34 : 0.26;
-        ctx.fillStyle = orb1;
-        ctx.fillRect(0, 0, W, H);
-
-        const orb2 = ctx.createRadialGradient(W * 0.14, H * 0.78, 30, W * 0.14, H * 0.78, 540);
-        orb2.addColorStop(0, palette.accent2);
-        orb2.addColorStop(1, 'transparent');
-        ctx.globalAlpha = isPrisma ? 0.3 : 0.22;
-        ctx.fillStyle = orb2;
-        ctx.fillRect(0, 0, W, H);
-
-        // Sweeping Bezier curves
-        ctx.globalAlpha = isPrisma ? 0.2 : 0.16;
-        ctx.strokeStyle = palette.accent;
-        ctx.lineWidth = isPrisma ? 54 : 44;
-        ctx.beginPath();
-        ctx.moveTo(-80, H * 0.34);
-        ctx.bezierCurveTo(W * 0.32, H * 0.14, W * 0.65, H * 0.56, W + 80, H * 0.32);
-        ctx.stroke();
-
-        ctx.globalAlpha = isPrisma ? 0.16 : 0.12;
-        ctx.strokeStyle = palette.accent2;
-        ctx.lineWidth = 28;
-        ctx.beginPath();
-        ctx.moveTo(-80, H * 0.72);
-        ctx.bezierCurveTo(W * 0.38, H * 0.88, W * 0.62, H * 0.58, W + 80, H * 0.76);
-        ctx.stroke();
-        ctx.restore();
-
-        // Dot matrix
-        ctx.save();
-        ctx.fillStyle = palette.accent;
-        ctx.globalAlpha = 0.16;
-        for (let gx = 740; gx <= 990; gx += 30) {
-            for (let gy = 86; gy <= 236; gy += 30) {
-                ctx.beginPath();
-                ctx.arc(gx, gy, 3, 0, Math.PI * 2);
-                ctx.fill();
-            }
-        }
-        ctx.restore();
-    }
-
-    if (isPrisma) {
-        // Angled translucent aurora shards
-        ctx.save();
-        ctx.translate(W * 0.5, H * 0.42);
-        ctx.rotate(-0.28);
-        const prismGrad = ctx.createLinearGradient(-600, -180, 600, 180);
-        prismGrad.addColorStop(0, 'rgba(255,255,255,0)');
-        prismGrad.addColorStop(0.5, 'rgba(255,255,255,0.09)');
-        prismGrad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = prismGrad;
-        ctx.fillRect(-750, -140, 1500, 280);
-        ctx.restore();
-    }
-
-    // Banner layer (Nv. 70 & Nv. 100)
-    if (isBannerStyle) {
-        const bannerMode = options.bannerLayout === 'full' ? 'full' : 'hero';
-        if (bannerImg) {
-            ctx.save();
-            if (bannerMode === 'full') {
-                drawCoverImage(ctx, bannerImg, 0, 0, W, H);
-                const fullScrim = ctx.createLinearGradient(0, 0, 0, H);
-                fullScrim.addColorStop(0, 'rgba(7, 7, 10, 0.52)');
-                fullScrim.addColorStop(0.45, 'rgba(7, 7, 10, 0.72)');
-                fullScrim.addColorStop(1, 'rgba(7, 7, 10, 0.94)');
-                ctx.fillStyle = fullScrim;
-                ctx.fillRect(0, 0, W, H);
-            } else {
-                const heroStageH = Math.round(H * 0.52);
-                drawCoverImage(ctx, bannerImg, 0, 0, W, heroStageH);
-                const stageScrim = ctx.createLinearGradient(0, 0, 0, heroStageH + 40);
-                stageScrim.addColorStop(0, 'rgba(7, 7, 10, 0.48)');
-                stageScrim.addColorStop(0.42, 'rgba(7, 7, 10, 0.58)');
-                stageScrim.addColorStop(0.86, palette.bg1);
-                stageScrim.addColorStop(1, palette.bg1);
-                ctx.fillStyle = stageScrim;
-                ctx.fillRect(0, 0, W, heroStageH + 44);
-            }
-            ctx.restore();
-        } else {
-            // Subtle atmospheric theater glow when banner is empty/fallback
-            ctx.save();
-            const curtain = ctx.createRadialGradient(W * 0.5, H * 0.22, 40, W * 0.5, H * 0.22, 620);
-            curtain.addColorStop(0, palette.accent);
-            curtain.addColorStop(1, 'transparent');
-            ctx.globalAlpha = 0.22;
-            ctx.fillStyle = curtain;
-            ctx.fillRect(0, 0, W, H);
-            ctx.restore();
-        }
-
-        if (isLegendBanner) {
-            // Luminous gold/platinum halo + radial sheen
-            ctx.save();
-            const halo = ctx.createRadialGradient(W * 0.5, H * 0.34, 40, W * 0.5, H * 0.34, 640);
-            halo.addColorStop(0, 'rgba(245, 196, 120, 0.2)');
-            halo.addColorStop(0.6, 'rgba(186, 230, 253, 0.08)');
-            halo.addColorStop(1, 'transparent');
-            ctx.fillStyle = halo;
-            ctx.fillRect(0, 0, W, H);
-            ctx.restore();
-        }
-    }
-
-    // ── 2. FRAME LAYER ──
-    if (isLegendBanner) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(245, 196, 120, 0.68)';
-        ctx.lineWidth = 3;
-        drawRoundedRectPath(ctx, 32, 32, W - 64, H - 64, 40);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.32)';
-        ctx.lineWidth = 1.5;
-        drawRoundedRectPath(ctx, 48, 48, W - 96, H - 96, 30);
-        ctx.stroke();
-        ctx.restore();
-    } else if (!isSimple) {
-        ctx.save();
-        ctx.strokeStyle = isBannerStyle ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.12)';
-        ctx.lineWidth = 2;
-        drawRoundedRectPath(ctx, 36, 36, W - 72, H - 72, 42);
-        ctx.stroke();
-        ctx.restore();
-    } else {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-        ctx.lineWidth = 2;
-        drawRoundedRectPath(ctx, 28, 28, W - 56, H - 56, 28);
-        ctx.stroke();
-        ctx.restore();
-    }
-
-    const padX = 88;
-    const innerW = W - padX * 2;
-    const accentColor = isLegendBanner ? '#f5c478' : palette.accent;
-
-    // ── 3. HEADER ROW ──
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.65)' : accentColor;
-    ctx.font = `800 26px ${fontMono}`;
-    ctx.fillText('SEENIT WRAPPED', padX, 118);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-    ctx.font = `700 26px ${fontMono}`;
-    ctx.fillText(data.period === 'year' ? String(data.year) : 'HISTÓRICO', W - padX, 118);
-    ctx.textAlign = 'left';
-
-    // Kicker & Title
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.56)' : 'rgba(255, 255, 255, 0.78)';
-    ctx.font = `700 28px ${fontSans}`;
-    ctx.fillText(focus.kicker.toUpperCase(), padX, 204);
-
-    const titleSize = fitCanvasFontSize(ctx, focus.title, innerW, 64, 42, '800', fontSans);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `800 ${titleSize}px ${fontSans}`;
-    ctx.fillText(focus.title, padX, 276);
-
-    if (!isSimple) {
-        ctx.fillStyle = accentColor;
-        ctx.fillRect(padX, 314, isEditorial ? 90 : 128, 6);
-    } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-        ctx.fillRect(padX, 314, innerW, 2);
-    }
-
-    // ── 4. HERO METRIC ──
-    const heroFontSize = fitCanvasFontSize(ctx, heroText, innerW, isSimple ? 116 : 138, 60, '800', fontSans);
-    ctx.fillStyle = isSimple ? '#ffffff' : accentColor;
-    ctx.font = `800 ${heroFontSize}px ${fontSans}`;
-    ctx.fillText(heroText, padX, 492);
-
-    ctx.fillStyle = 'rgba(244, 244, 245, 0.86)';
-    ctx.font = `600 30px ${fontSans}`;
-    ctx.fillText(heroLabel, padX, 554, innerW);
-
-    // ── 5. GENRE BARS & STAT BLOCKS ──
-    let cursorY = 630;
-    if (genreBars && genreBars.length) {
-        const maxVal = Math.max(1, genreBars[0][1]);
-        for (let i = 0; i < genreBars.length; i += 1) {
-            const [gName, gCount] = genreBars[i];
-            const ratio = Math.max(0.14, gCount / maxVal);
-            ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.09)';
-            drawRoundedRectPath(ctx, padX, cursorY, innerW, 74, isSimple ? 10 : 18);
-            ctx.fill();
-
-            ctx.fillStyle = isSimple
-                ? (i === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.1)')
-                : (i === 0 ? accentColor : palette.accent2);
-            ctx.globalAlpha = isSimple ? 1 : (i === 0 ? 0.92 : 0.72);
-            drawRoundedRectPath(ctx, padX, cursorY, Math.round(innerW * ratio), 74, isSimple ? 10 : 18);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-
-            ctx.fillStyle = (!isSimple && i === 0) ? '#070709' : '#ffffff';
-            ctx.font = `800 28px ${fontSans}`;
-            ctx.fillText(`${i + 1}. ${gName}`, padX + 26, cursorY + 47, innerW - 180);
-
-            ctx.textAlign = 'right';
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `800 28px ${fontMono}`;
-            ctx.fillText(`${gCount}`, padX + innerW - 24, cursorY + 47);
-            ctx.textAlign = 'left';
-
-            cursorY += 94;
-        }
-        cursorY += 18;
-    }
-
-    if (isSimple) {
-        // Clean flat list rows (deliberately simple at Level 1)
-        const listRowH = genreBars ? 92 : 128;
-        for (let i = 0; i < rows.length; i += 1) {
-            const ry = cursorY + i * listRowH;
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
-            ctx.font = `600 26px ${fontSans}`;
-            ctx.fillText(rows[i].label, padX, ry + 54, innerW * 0.56);
-
-            ctx.textAlign = 'right';
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `800 40px ${fontSans}`;
-            ctx.fillText(rows[i].val, W - padX, ry + 58, innerW * 0.42);
-            ctx.textAlign = 'left';
-
-            if (i < rows.length - 1) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-                ctx.fillRect(padX, ry + listRowH - 18, innerW, 1.5);
-            }
-        }
-    } else {
-        const cardGap = 24;
-        const colW = (innerW - cardGap) / 2;
-        const rowH = genreBars ? 140 : 182;
-
-        for (let i = 0; i < rows.length; i += 1) {
-            const col = i % 2;
-            const row = Math.floor(i / 2);
-            const rx = padX + col * (colW + cardGap);
-            const ry = cursorY + row * (rowH + cardGap);
-
-            ctx.save();
-            ctx.fillStyle = isBannerStyle
-                ? 'rgba(10, 10, 14, 0.68)'
-                : (isPrisma ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.06)');
-            ctx.strokeStyle = isLegendBanner
-                ? 'rgba(245, 196, 120, 0.36)'
-                : (isPrisma ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.13)');
-            ctx.lineWidth = 2;
-            drawRoundedRectPath(ctx, rx, ry, colW, rowH, isEditorial ? 16 : 24);
-            ctx.fill();
-            ctx.stroke();
-
-            if (isPrisma || isLegendBanner) {
-                ctx.fillStyle = isLegendBanner ? 'rgba(245, 196, 120, 0.4)' : 'rgba(255, 255, 255, 0.28)';
-                ctx.fillRect(rx + 28, ry + 2, colW - 56, 2);
-            }
-            ctx.restore();
-
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-            ctx.font = `600 24px ${fontSans}`;
-            ctx.fillText(rows[i].label, rx + 28, ry + 54, colW - 56);
-
-            const valSize = fitCanvasFontSize(ctx, rows[i].val, colW - 56, 52, 30, '800', fontSans);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `800 ${valSize}px ${fontSans}`;
-            ctx.fillText(rows[i].val, rx + 28, ry + (genreBars ? 110 : 132), colW - 56);
-        }
-    }
-
-    // ── 6. FOOTER STRIP ──
-    const footerTopY = H - 154;
-    ctx.strokeStyle = isLegendBanner ? 'rgba(245, 196, 120, 0.32)' : 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(padX, footerTopY);
-    ctx.lineTo(W - padX, footerTopY);
-    ctx.stroke();
-
-    if (isBannerStyle && options.banner?.title) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.74)';
-        ctx.font = `600 22px ${fontSans}`;
-        ctx.fillText(`Con fondo de ${options.banner.title}`, padX, H - 178, innerW);
-    }
-
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.85)' : accentColor;
-    ctx.font = `800 28px ${fontSans}`;
-    ctx.fillText(`Nivel ${data.level} · ${data.rank}`, padX, H - 96, innerW - 240);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
-    ctx.font = `800 26px ${fontMono}`;
-    ctx.fillText('seenit', W - padX, H - 96);
-    ctx.textAlign = 'left';
-
-    return canvas;
-}
-
-function getHighestUnlockedWrappedStyleId(summary) {
-    for (let i = WRAPPED_STYLE_TIERS.length - 1; i >= 0; i -= 1) {
-        if (WRAPPED_STYLE_TIERS[i].isUnlocked(summary)) {
-            return WRAPPED_STYLE_TIERS[i].id;
-        }
-    }
-    return WRAPPED_STYLE_TIERS[0].id;
-}
-
-function getEffectiveWrappedPaletteId(desiredId, summary) {
-    const found = WRAPPED_PALETTES.find(p => p.id === desiredId);
-    if (found && summary.level >= found.minLevel) return found.id;
-    const unlocked = WRAPPED_PALETTES.filter(p => summary.level >= p.minLevel);
-    return unlocked[unlocked.length - 1]?.id || 'graphite';
-}
-
-function renderWrappedStudioControls() {
-    const container = document.getElementById('wrapped-studio-controls');
-    if (!container || !activeWrappedModalState) return;
-
-    const { summary, data, period, focusId, styleId, paletteId, banner, bannerLayout, bannerQuery, tmdbBannerResults, bannerSearchLoading } = activeWrappedModalState;
-    const currentStyle = WRAPPED_STYLE_TIERS.find(s => s.id === styleId) || WRAPPED_STYLE_TIERS[0];
-    const bannerTierUnlocked = summary.level >= 70;
-    const showBannerPicker = bannerTierUnlocked && currentStyle.supportsBanner;
-
-    const localCandidates = getWrappedLibraryBannerCandidates(bannerQuery).slice(0, 12);
-    const localKeys = new Set(localCandidates.map(c => c.key));
-    const mergedCandidates = [
-        ...localCandidates,
-        ...(tmdbBannerResults || []).filter(t => !localKeys.has(t.key)),
-    ].slice(0, 16);
-
-    container.innerHTML = `
-        <div class="tvst-wrapped-control-group">
-            <div class="tvst-wrapped-control-head">
-                <span class="tvst-wrapped-control-label">Periodo</span>
-                <span class="tvst-wrapped-control-meta">${period === 'year' ? `Solo contenido de ${data.year}` : 'Toda tu biblioteca'}</span>
-            </div>
-            <div class="tvst-wrapped-chip-row" role="tablist" aria-label="Periodo del Wrapped">
-                <button type="button"
-                    class="tvst-wrapped-chip${period === 'year' ? ' is-active' : ''}"
-                    onclick="setWrappedStudioPeriod('year')">Este año (${data.year})</button>
-                <button type="button"
-                    class="tvst-wrapped-chip${period === 'all' ? ' is-active' : ''}"
-                    onclick="setWrappedStudioPeriod('all')">Histórico</button>
-            </div>
-        </div>
-
-        <div class="tvst-wrapped-control-group">
-            <div class="tvst-wrapped-control-head">
-                <span class="tvst-wrapped-control-label">Contenido</span>
-                <span class="tvst-wrapped-control-meta">Qué estadística destacar</span>
-            </div>
-            <div class="tvst-wrapped-chip-row" role="tablist" aria-label="Contenido de tarjeta Wrapped">
-                ${WRAPPED_FOCUS_OPTIONS.map(opt => `
-                    <button type="button"
-                        class="tvst-wrapped-chip${focusId === opt.id ? ' is-active' : ''}"
-                        onclick="setWrappedStudioFocus('${opt.id}')">${escapeHtml(opt.label)}</button>
-                `).join('')}
-            </div>
-        </div>
-
-        <div class="tvst-wrapped-control-group">
-            <div class="tvst-wrapped-control-head">
-                <span class="tvst-wrapped-control-label">Estilo por nivel</span>
-                <span class="tvst-wrapped-control-meta">Nivel actual: ${summary.level}</span>
-            </div>
-            <div class="tvst-wrapped-tier-row">
-                ${WRAPPED_STYLE_TIERS.map(tier => {
-                    const unlocked = tier.isUnlocked(summary);
-                    const isSelected = styleId === tier.id;
-                    return `
-                        <button type="button"
-                            class="tvst-wrapped-tier-btn${isSelected ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}"
-                            onclick="setWrappedStudioStyle('${tier.id}')">
-                            <span class="tvst-wrapped-tier-dot" style="--s-bg1:${tier.swatch.bg1};--s-bg2:${tier.swatch.bg2};--s-accent:${tier.swatch.accent};"></span>
-                            <span class="tvst-wrapped-tier-copy">
-                                <strong>${escapeHtml(tier.label)}</strong>
-                                <small>${unlocked ? escapeHtml(tier.kicker) : escapeHtml(tier.unlockLabel)}</small>
-                            </span>
-                            ${unlocked ? '' : `<svg class="tvst-wrapped-tier-lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`}
-                        </button>
-                    `;
-                }).join('')}
-            </div>
-        </div>
-
-        <div class="tvst-wrapped-control-group">
-            <div class="tvst-wrapped-control-head">
-                <span class="tvst-wrapped-control-label">Paleta de color</span>
-                <span class="tvst-wrapped-control-meta">${summary.level < 15 ? 'Más colores en Nivel 15' : 'Desbloqueadas'}</span>
-            </div>
-            <div class="tvst-wrapped-palette-row">
-                ${WRAPPED_PALETTES.map(pal => {
-                    const unlocked = summary.level >= pal.minLevel;
-                    const isSelected = paletteId === pal.id;
-                    return `
-                        <button type="button"
-                            class="tvst-wrapped-palette-btn${isSelected ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}"
-                            title="${escapeHtml(pal.label)}${unlocked ? '' : ` (Nivel ${pal.minLevel})`}"
-                            onclick="setWrappedStudioPalette('${pal.id}')">
-                            <span class="tvst-wrapped-palette-swatch" style="background:linear-gradient(135deg, ${pal.bg1} 0%, ${pal.accent} 100%);"></span>
-                            <span>${escapeHtml(pal.label)}${unlocked ? '' : ` · Nv.${pal.minLevel}`}</span>
-                        </button>
-                    `;
-                }).join('')}
-            </div>
-        </div>
-
-        <div class="tvst-wrapped-control-group">
-            <div class="tvst-wrapped-control-head">
-                <span class="tvst-wrapped-control-label">Banner de serie o película</span>
-                <span class="tvst-wrapped-control-meta">${bannerTierUnlocked ? 'Disponible' : 'Se desbloquea en Nivel 70'}</span>
-            </div>
-            ${!bannerTierUnlocked ? `
-                <div class="tvst-wrapped-banner-locked">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                    <span>Alcanza el <strong>Nivel 70</strong> para poner el banner oficial de cualquier serie o película en tu Wrapped.</span>
-                </div>
-            ` : (!showBannerPicker ? `
-                <div class="tvst-wrapped-banner-locked">
-                    <span>Selecciona el estilo <strong>Cine Banner</strong> o <strong>Edición Leyenda</strong> para activar el fondo de serie o película.</span>
-                </div>
-            ` : `
-                <div class="tvst-wrapped-banner-tools">
-                    <input type="text"
-                        id="wrapped-banner-search-input"
-                        class="tvst-wrapped-banner-search"
-                        value="${escapeHtml(bannerQuery || '')}"
-                        placeholder="Buscar serie o película…"
-                        oninput="onWrappedBannerSearchInput(this.value)"
-                        autocomplete="off">
-                    <button type="button" class="tvst-wrapped-mini-btn" onclick="pickRandomWrappedBanner()">Aleatorio</button>
-                    ${banner ? `<button type="button" class="tvst-wrapped-mini-btn" onclick="clearWrappedStudioBanner()">Quitar</button>` : ''}
-                </div>
-                <div class="tvst-wrapped-banner-layout-row">
-                    <button type="button" class="tvst-wrapped-chip${bannerLayout === 'hero' ? ' is-active' : ''}" onclick="setWrappedBannerLayout('hero')">Panorámico</button>
-                    <button type="button" class="tvst-wrapped-chip${bannerLayout === 'full' ? ' is-active' : ''}" onclick="setWrappedBannerLayout('full')">Fondo completo</button>
-                    ${banner?.title ? `<span class="tvst-wrapped-banner-selected">Fondo: <strong>${escapeHtml(banner.title)}</strong></span>` : ''}
-                </div>
-                <div class="tvst-wrapped-banner-rail">
-                    ${mergedCandidates.length ? mergedCandidates.map(item => {
-                        const isSel = banner?.key === item.key;
-                        return `
-                            <button type="button"
-                                class="tvst-wrapped-banner-thumb${isSel ? ' is-active' : ''}"
-                                onclick="selectWrappedBannerByKey('${escapeHtml(item.key)}')">
-                                ${item.thumb
-                                    ? `<img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.title)}" loading="lazy">`
-                                    : `<span class="tvst-wrapped-banner-thumb-fallback"></span>`}
-                                <span class="tvst-wrapped-banner-thumb-title">${escapeHtml(item.title)}</span>
-                            </button>
-                        `;
-                    }).join('') : `<p class="tvst-wrapped-banner-empty">${bannerSearchLoading ? 'Buscando en TMDB…' : 'Añade series o películas o busca un título arriba.'}</p>`}
-                </div>
-            `)}
-        </div>
-    `;
-}
-
-async function refreshWrappedStudioPreview() {
-    if (!activeWrappedModalState) return;
-    const seq = ++wrappedRenderSeq;
-    const loadingEl = document.getElementById('wrapped-preview-loading');
-    const imgEl = document.getElementById('wrapped-preview-img');
-    const titleEl = document.getElementById('wrapped-modal-title');
-    const subEl = document.getElementById('wrapped-modal-subtitle');
-
-    if (loadingEl) loadingEl.classList.remove('hidden');
-
-    const { focusId, styleId, paletteId, banner, bannerLayout, data, summary } = activeWrappedModalState;
-    const styleObj = WRAPPED_STYLE_TIERS.find(s => s.id === styleId) || WRAPPED_STYLE_TIERS[0];
-    const focusObj = WRAPPED_FOCUS_OPTIONS.find(f => f.id === focusId) || WRAPPED_FOCUS_OPTIONS[0];
-    const periodLabel = data.period === 'year' ? String(data.year) : 'Histórico';
-    if (titleEl) titleEl.textContent = focusObj.title;
-    if (subEl) subEl.textContent = `${periodLabel} · Estilo ${styleObj.label} · Nivel ${summary.level}`;
-
-    const canvas = await renderWrappedCardCanvas({
-        focusId,
-        styleId,
-        paletteId,
-        banner,
-        bannerLayout,
-    }, data);
-
-    if (seq !== wrappedRenderSeq || !activeWrappedModalState) return;
-    const dataUrl = canvas.toDataURL('image/png');
-    activeWrappedModalState.canvas = canvas;
-    activeWrappedModalState.dataUrl = dataUrl;
-
-    if (imgEl) {
-        imgEl.src = dataUrl;
-        imgEl.alt = `SeenIt Wrapped ${periodLabel} — ${focusObj.title}`;
-    }
-    if (loadingEl) loadingEl.classList.add('hidden');
-}
-
-function openWrappedGenerator(options = {}) {
-    if (!isGamificationEnabled()) {
-        showToast('Activa la gamificación en Ajustes para generar tu Wrapped', 'info');
-        return;
-    }
-    const period = options.period === 'all' ? 'all' : 'year';
-    const summary = computeGamificationSummary();
-    const data = computeWrappedStatsData(period);
-
-    const focusId = WRAPPED_FOCUS_OPTIONS.some(f => f.id === options.focus)
-        ? options.focus
-        : 'overview';
-
-    const requestedStyle = WRAPPED_STYLE_TIERS.find(s => s.id === options.styleId);
-    const styleId = (requestedStyle && requestedStyle.isUnlocked(summary))
-        ? requestedStyle.id
-        : getHighestUnlockedWrappedStyleId(summary);
-
-    const paletteId = getEffectiveWrappedPaletteId(options.paletteId || 'lime', summary);
-    const defaultCandidates = getWrappedLibraryBannerCandidates('');
-    const initialBanner = summary.level >= 70 ? (defaultCandidates[0] || null) : null;
-
-    activeWrappedModalState = {
-        summary,
-        data,
-        period,
-        focusId,
-        styleId,
-        paletteId,
-        banner: initialBanner,
-        bannerLayout: 'hero',
-        bannerQuery: '',
-        tmdbBannerResults: [],
-        bannerSearchLoading: false,
-        canvas: null,
-        dataUrl: '',
-    };
-
-    const modal = document.getElementById('wrapped-modal');
-    const shareBtn = document.getElementById('wrapped-share-btn');
-    if (!modal) return;
-
-    if (shareBtn) {
-        const supportsShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
-        shareBtn.classList.toggle('hidden', !supportsShare);
-    }
-
-    renderWrappedStudioControls();
-    modal.classList.remove('hidden');
-    refreshWrappedStudioPreview();
-}
-
-function openWrappedCardModal(styleOrCardId) {
-    const isStyle = WRAPPED_STYLE_TIERS.some(s => s.id === styleOrCardId);
-    if (isStyle) {
-        const style = WRAPPED_STYLE_TIERS.find(s => s.id === styleOrCardId);
-        const summary = computeGamificationSummary();
-        if (style && !style.isUnlocked(summary)) {
-            showToast(`Estilo ${style.label}: se desbloquea en el ${style.unlockLabel}`, 'info');
-            return;
-        }
-        openWrappedGenerator({ styleId: styleOrCardId });
-        return;
-    }
-    openWrappedGenerator({ focus: 'overview' });
-}
-
-function setWrappedStudioPeriod(period) {
-    if (!activeWrappedModalState) return;
-    const nextPeriod = period === 'all' ? 'all' : 'year';
-    if (activeWrappedModalState.period === nextPeriod) return;
-    activeWrappedModalState.period = nextPeriod;
-    activeWrappedModalState.data = computeWrappedStatsData(nextPeriod);
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-function setWrappedStudioFocus(focusId) {
-    if (!activeWrappedModalState) return;
-    if (!WRAPPED_FOCUS_OPTIONS.some(f => f.id === focusId)) return;
-    activeWrappedModalState.focusId = focusId;
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-function setWrappedStudioStyle(styleId) {
-    if (!activeWrappedModalState) return;
-    const tier = WRAPPED_STYLE_TIERS.find(t => t.id === styleId);
-    if (!tier) return;
-    if (!tier.isUnlocked(activeWrappedModalState.summary)) {
-        showToast(`Se desbloquea al alcanzar el ${tier.unlockLabel}`, 'info');
-        return;
-    }
-    activeWrappedModalState.styleId = tier.id;
-    if (tier.supportsBanner && !activeWrappedModalState.banner) {
-        const candidates = getWrappedLibraryBannerCandidates('');
-        activeWrappedModalState.banner = candidates[0] || null;
-    }
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-function setWrappedStudioPalette(paletteId) {
-    if (!activeWrappedModalState) return;
-    const pal = WRAPPED_PALETTES.find(p => p.id === paletteId);
-    if (!pal) return;
-    if (activeWrappedModalState.summary.level < pal.minLevel) {
-        showToast(`Paleta ${pal.label}: se desbloquea en el Nivel ${pal.minLevel}`, 'info');
-        return;
-    }
-    activeWrappedModalState.paletteId = pal.id;
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-async function selectWrappedBannerByKey(key) {
-    if (!activeWrappedModalState) return;
-    const entry = wrappedBannerCandidatesMap.get(key);
-    if (!entry) return;
-    activeWrappedModalState.banner = entry;
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-
-    // Si es de la biblioteca y no tenía backdrop widescreen guardado, intentar resolverlo vía detalle TMDB
-    if (!entry.backdrop && hasTmdbConfig()) {
-        try {
-            const detail = entry.tipo === 'movie'
-                ? await getMovieDetails(entry.id_tmdb)
-                : await getTVDetails(entry.id_tmdb);
-            if (detail?.backdrop && activeWrappedModalState?.banner?.key === key) {
-                entry.backdrop = detail.backdrop;
-                entry.thumb = getWrappedBannerProxyUrl(detail.backdrop, 'w500') || detail.backdrop;
-                refreshWrappedStudioPreview();
-            }
-        } catch (_) {
-            // Mantener portada como respaldo
-        }
-    }
-}
-
-function clearWrappedStudioBanner() {
-    if (!activeWrappedModalState) return;
-    activeWrappedModalState.banner = null;
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-function pickRandomWrappedBanner() {
-    if (!activeWrappedModalState) return;
-    const list = getWrappedLibraryBannerCandidates('');
-    if (!list.length) {
-        showToast('Añade alguna serie o película para elegir un banner aleatorio', 'info');
-        return;
-    }
-    const pool = list.filter(item => item.key !== activeWrappedModalState.banner?.key);
-    const chosen = (pool.length ? pool : list)[Math.floor(Math.random() * (pool.length ? pool.length : list.length))];
-    if (chosen) {
-        selectWrappedBannerByKey(chosen.key);
-    }
-}
-
-function setWrappedBannerLayout(layout) {
-    if (!activeWrappedModalState) return;
-    activeWrappedModalState.bannerLayout = layout === 'full' ? 'full' : 'hero';
-    renderWrappedStudioControls();
-    refreshWrappedStudioPreview();
-}
-
-function onWrappedBannerSearchInput(rawVal) {
-    if (!activeWrappedModalState) return;
-    const query = String(rawVal || '');
-    activeWrappedModalState.bannerQuery = query;
-
-    clearTimeout(wrappedBannerSearchTimer);
-    const trimmed = query.trim();
-
-    if (trimmed.length < 2 || !hasTmdbConfig()) {
-        activeWrappedModalState.tmdbBannerResults = [];
-        activeWrappedModalState.bannerSearchLoading = false;
-        renderWrappedStudioControls();
-        const inp = document.getElementById('wrapped-banner-search-input');
-        if (inp) {
-            inp.focus();
-            inp.setSelectionRange(inp.value.length, inp.value.length);
-        }
-        return;
-    }
-
-    activeWrappedModalState.bannerSearchLoading = true;
-    renderWrappedStudioControls();
-    const inp = document.getElementById('wrapped-banner-search-input');
-    if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
-    }
-
-    wrappedBannerSearchTimer = setTimeout(async () => {
-        if (!activeWrappedModalState || activeWrappedModalState.bannerQuery.trim() !== trimmed) return;
-        try {
-            const results = await searchMulti(trimmed);
-            const mapped = [];
-            for (const r of (Array.isArray(results) ? results : [])) {
-                const tipo = r.media_type === 'movie' || r.tipo === 'movie' ? 'movie' : (r.media_type === 'tv' || r.tipo === 'tv' ? 'tv' : '');
-                if (!tipo) continue;
-                const backdrop = r.backdrop_path ? getImageUrl(r.backdrop_path, 'w780') : (r.backdrop || null);
-                const portada = r.poster_path ? getImageUrl(r.poster_path, 'w500') : (r.portada || null);
-                if (!backdrop && !portada) continue;
-                const key = `${tipo}:${r.id}`;
-                const entry = {
-                    key,
-                    id_tmdb: Number(r.id),
-                    tipo,
-                    title: String(r.title || r.name || r.titulo || 'Título').trim(),
-                    backdrop,
-                    portada,
-                    thumb: getWrappedBannerProxyUrl(backdrop || portada, 'w500') || safeUrl(backdrop || portada),
-                    score: 0,
-                    source: 'tmdb',
-                };
-                wrappedBannerCandidatesMap.set(key, entry);
-                mapped.push(entry);
-                if (mapped.length >= 10) break;
-            }
-            if (activeWrappedModalState && activeWrappedModalState.bannerQuery.trim() === trimmed) {
-                activeWrappedModalState.tmdbBannerResults = mapped;
-            }
-        } catch (_) {
-            if (activeWrappedModalState) activeWrappedModalState.tmdbBannerResults = [];
-        } finally {
-            if (activeWrappedModalState) {
-                activeWrappedModalState.bannerSearchLoading = false;
-                renderWrappedStudioControls();
-                const focusInp = document.getElementById('wrapped-banner-search-input');
-                if (focusInp) {
-                    focusInp.focus();
-                    focusInp.setSelectionRange(focusInp.value.length, focusInp.value.length);
-                }
-            }
-        }
-    }, 320);
-}
-
-function closeWrappedModal() {
-    clearTimeout(wrappedBannerSearchTimer);
-    wrappedRenderSeq += 1;
-    document.getElementById('wrapped-modal')?.classList.add('hidden');
-    activeWrappedModalState = null;
-}
-
-function getWrappedCanvasBlob(canvas) {
-    return new Promise((resolve, reject) => {
-        if (!canvas || typeof canvas.toBlob !== 'function') {
-            reject(new Error('Canvas no disponible'));
-            return;
-        }
-        canvas.toBlob((blob) => {
-            if (blob) resolve(blob);
-            else reject(new Error('No se pudo generar la imagen PNG'));
-        }, 'image/png');
-    });
-}
-
-async function copyWrappedImage() {
-    if (!activeWrappedModalState?.canvas) return;
-    try {
-        const blob = await getWrappedCanvasBlob(activeWrappedModalState.canvas);
-        if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-            showToast('Imagen copiada al portapapeles', 'success');
-            return;
-        }
-    } catch (_) {
-        // Fallback to download if clipboard image write is blocked
-    }
-    downloadWrappedImage(true);
-}
-
-async function downloadWrappedImage(fromClipboardFallback = false) {
-    if (!activeWrappedModalState?.canvas) return;
-    try {
-        const blob = await getWrappedCanvasBlob(activeWrappedModalState.canvas);
-        const url = URL.createObjectURL(blob);
-        const periodTag = activeWrappedModalState.data.period === 'year' ? activeWrappedModalState.data.year : 'historico';
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `seenit-wrapped-${activeWrappedModalState.focusId}-${activeWrappedModalState.styleId}-${periodTag}.png`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        showToast(
-            fromClipboardFallback
-                ? 'Tu navegador restringe copiar imágenes: tarjeta descargada en PNG'
-                : 'Tarjeta guardada en PNG',
-            'success',
-        );
-    } catch (_) {
-        showToast('No se pudo exportar la imagen', 'error');
-    }
-}
-
-async function shareWrappedImage() {
-    if (!activeWrappedModalState?.canvas) return;
-    try {
-        const blob = await getWrappedCanvasBlob(activeWrappedModalState.canvas);
-        const periodTag = activeWrappedModalState.data.period === 'year' ? activeWrappedModalState.data.year : 'historico';
-        const periodTitle = activeWrappedModalState.data.period === 'year' ? String(activeWrappedModalState.data.year) : 'Histórico';
-        const file = new File(
-            [blob],
-            `seenit-wrapped-${activeWrappedModalState.focusId}-${periodTag}.png`,
-            { type: 'image/png' },
-        );
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({
-                title: `SeenIt Wrapped ${periodTitle}`,
-                files: [file],
-            });
-            return;
-        }
-    } catch (err) {
-        if (err && err.name === 'AbortError') return;
-    }
-    downloadWrappedImage(false);
-}
-
-function setTicketsGenreFilter(genre) {
-    AppState.ticketsGenreFilter = String(genre || 'all').trim();
-    renderProfileAchievements();
-}
-
-function setTicketsStatusFilter(status) {
-    AppState.ticketsStatusFilter = ['all', 'completed', 'in-progress'].includes(status) ? status : 'all';
-    renderProfileAchievements();
-}
-
-function closeCollectibleModal() {
-    document.getElementById('collectible-modal')?.classList.add('hidden');
-    AppState.collectibleModalState = null;
-}
-
-function openCollectibleLibraryDetail(tipo, idTmdb) {
-    closeCollectibleModal();
-    openDetail(tipo === 'tv' ? 'tv' : 'movie', Number(idTmdb));
-}
-
-async function addSagaPartFromTicket(movieId, collectionId) {
-    const safeMovieId = Number(movieId);
-    if (!Number.isFinite(safeMovieId) || safeMovieId <= 0) return;
-    await addItem('movie', safeMovieId);
-    if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) {
-        await openVintageTicketModal(Number(collectionId));
-    }
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
-        renderProfileAchievements();
-    }
-}
-
-async function openVintageTicketModal(collectionId) {
-    const safeColId = Number(collectionId);
-    if (!Number.isFinite(safeColId) || safeColId <= 0) return;
-
-    if (!getCachedSagaCollection(safeColId) && typeof getCollectionDetails === 'function') {
-        try {
-            const fetched = await getCollectionDetails(safeColId);
-            if (fetched) setCachedSagaCollection(fetched);
-        } catch (_) {}
-    }
-
-    const progress = computeVintageTicketsProgress();
-    const ticket = progress.allTickets.find(t => t.id === safeColId);
-    const modal = document.getElementById('collectible-modal');
-    const titleEl = document.getElementById('collectible-modal-title');
-    const bodyEl = document.getElementById('collectible-modal-body');
-    if (!modal || !titleEl || !bodyEl) return;
-    if (!ticket) {
-        showToast('No se pudo cargar el detalle de esta saga', 'info');
-        return;
-    }
-
-    AppState.collectibleModalState = { kind: 'ticket', id: safeColId };
-    titleEl.textContent = ticket.name;
-
-    const metaBits = [
-        `${ticket.watchedCount}/${ticket.totalReleased} entregas vistas`,
-        ticket.totalRuntimeLabel || '',
-        ticket.avgRatingLabel ? `Media ${ticket.avgRatingLabel}★` : '',
-    ].filter(Boolean);
-
-    const statusMap = {
-        completed: 'Vista',
-        pending: 'Pendiente',
-        standby: 'En espera',
-        watching: 'Viendo',
-        dropped: 'Abandonada',
-    };
-
-    const partsHtml = ticket.parts.map((part, idx) => {
-        const poster = safeUrl(part.portada);
-        const year = part.fecha_estreno ? String(part.fecha_estreno).slice(0, 4) : '';
-        const actionOrBadge = part.inLibrary
-            ? `<span class="tvst-collectible-item-badge ${part.isWatched ? 'is-done' : 'is-pending'}">${escapeHtml(statusMap[part.estado] || 'Pendiente')}</span>`
-            : `<button type="button" class="tvst-saga-part-add-btn" onclick="event.stopPropagation(); addSagaPartFromTicket(${Number(part.id_tmdb)}, ${safeColId})">+ Añadir</button>`;
-        return `
-            <div class="tvst-collectible-item-row" role="button" tabindex="0" onclick="openCollectibleLibraryDetail('movie', ${Number(part.id_tmdb)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openCollectibleLibraryDetail('movie', ${Number(part.id_tmdb)});}">
-                ${poster
-                    ? `<img class="tvst-collectible-item-poster" src="${escapeHtml(poster)}" alt="">`
-                    : `<span class="tvst-collectible-item-fallback">${UI_ICONS.film}</span>`}
-                <span class="tvst-collectible-item-meta">
-                    <span class="tvst-collectible-item-title">${idx + 1}. ${escapeHtml(part.titulo)}</span>
-                    <span class="tvst-collectible-item-sub">${escapeHtml(year || 'Fecha por confirmar')}${part.puntuacion > 0 ? ` · ${part.puntuacion}★` : ''}</span>
-                </span>
-                ${actionOrBadge}
-            </div>
-        `;
-    }).join('');
-
-    const futureHtml = ticket.futureParts.length
-        ? `
-            <div class="tvst-collectible-future-note">
-                Próximas entregas anunciadas (no necesarias para completar la entrada):
-                ${ticket.futureParts.map((fp) => {
-                    const fpYear = fp.fecha_estreno ? String(fp.fecha_estreno).slice(0, 4) : '';
-                    return escapeHtml(fpYear ? `${fp.titulo} (${fpYear})` : fp.titulo);
-                }).join(', ')}
-            </div>
-        `
-        : '';
-
-    const backdropUrl = ticket.backdrop || ticket.poster || '';
-    bodyEl.innerHTML = `
-        <div class="tvst-ticket-stub tvst-ticket-stub-modal${ticket.isCompleted ? ' is-issued' : ' is-in-progress'}">
-            ${backdropUrl ? `
-                <div class="tvst-ticket-backdrop" style="background-image: url('${escapeHtml(safeUrl(backdropUrl))}');" aria-hidden="true"></div>
-                <div class="tvst-ticket-scrim" aria-hidden="true"></div>
-            ` : ''}
-            <div class="tvst-ticket-stub-left">
-                <span class="tvst-ticket-admit">ADMIT ONE</span>
-                <span class="tvst-ticket-serial">${escapeHtml(ticket.serialCode)}</span>
-            </div>
-            <div class="tvst-ticket-tear" aria-hidden="true"></div>
-            <div class="tvst-ticket-stub-main">
-                <h4 class="tvst-ticket-title">${escapeHtml(ticket.name)}</h4>
-                <p class="tvst-ticket-meta">${escapeHtml(metaBits.join(' · '))}</p>
-            </div>
-            ${ticket.isCompleted ? '<span class="tvst-ticket-ink-stamp">COMPLETADA</span>' : ''}
-        </div>
-        <div class="tvst-collectible-items-list">${partsHtml}</div>
-        ${futureHtml}
-    `;
-
-    modal.classList.remove('hidden');
-}
-
-function isGamificationDesktopViewport() {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-    return window.matchMedia('(min-width: 768px)').matches;
-}
-
-function getPreviewRewardsSlice(items, activeId, limit, expanded) {
-    if (expanded || items.length <= limit) {
-        return { visible: items, hidden: 0 };
-    }
-    const activeIdx = items.findIndex(item => item.id === activeId);
-    const visible = activeIdx >= limit
-        ? [...items.slice(0, Math.max(0, limit - 1)), items[activeIdx]]
-        : items.slice(0, limit);
-    return {
-        visible,
-        hidden: Math.max(0, items.length - visible.length),
-    };
-}
-
-function renderRewardSwatchesHtml(summary, unlockedMap, options = {}) {
-    const activeTheme = getEffectiveGamificationTheme(summary);
-    const activePoster = getEffectivePosterStyle(summary);
-    const expanded = Boolean(options.expanded ?? AppState.rewardsExpanded);
-    const perGroupLimit = isGamificationDesktopViewport() ? 4 : 2;
-
-    const themeSlice = getPreviewRewardsSlice(GAMIFICATION_THEMES, activeTheme, perGroupLimit, expanded);
-    const posterSlice = getPreviewRewardsSlice(GAMIFICATION_POSTER_STYLES, activePoster, perGroupLimit, expanded);
-
-    const themeCards = themeSlice.visible.map((t) => {
-        const unlocked = t.isUnlocked(summary, unlockedMap);
-        const active = activeTheme === t.id;
-        return `
-            <button type="button"
-                class="tvst-reward-tile${active ? ' is-active' : ''}${!unlocked ? ' is-locked' : ''}"
-                onclick="selectGamificationTheme('${t.id}')"
-                aria-pressed="${active ? 'true' : 'false'}">
-                <span class="tvst-reward-swatch" style="--swatch-bg:${t.bgSwatch}; --swatch-accent:${t.swatch}"></span>
-                <span class="tvst-reward-copy">
-                    <span class="tvst-reward-name">${escapeHtml(t.label)}</span>
-                    <span class="tvst-reward-meta">${unlocked ? (active ? 'Activo' : 'Disponible') : escapeHtml(t.unlockLabel)}</span>
-                </span>
-            </button>
-        `;
-    }).join('');
-
-    const posterCards = posterSlice.visible.map((p) => {
-        const unlocked = p.isUnlocked(summary, unlockedMap);
-        const active = activePoster === p.id;
-        return `
-            <button type="button"
-                class="tvst-reward-tile${active ? ' is-active' : ''}${!unlocked ? ' is-locked' : ''}"
-                onclick="selectPosterStyle('${p.id}')"
-                aria-pressed="${active ? 'true' : 'false'}">
-                <span class="tvst-reward-swatch is-poster-preview" style="--swatch-accent:${p.swatch}"></span>
-                <span class="tvst-reward-copy">
-                    <span class="tvst-reward-name">${escapeHtml(p.label)}</span>
-                    <span class="tvst-reward-meta">${unlocked ? (active ? 'Activo' : 'Disponible') : escapeHtml(p.unlockLabel)}</span>
-                </span>
-            </button>
-        `;
-    }).join('');
-
-    const hiddenCount = themeSlice.hidden + posterSlice.hidden;
-    const totalCount = GAMIFICATION_THEMES.length + GAMIFICATION_POSTER_STYLES.length;
-    const hasMore = hiddenCount > 0 || (expanded && totalCount > perGroupLimit * 2);
-
-    return { themeCards, posterCards, hiddenCount, hasMore };
-}
-
-function renderGamifSectionToggleBtn(isExpanded, onClickFn, expandLabel, collapseLabel, countBadge = '') {
-    const label = isExpanded ? 'Colapsar' : `Ver todas${countBadge ? ` (${countBadge})` : ''}`;
-    const aria = isExpanded ? collapseLabel : expandLabel;
-    return `
-        <button type="button"
-            class="tvst-tickets-toggle-btn${isExpanded ? ' is-expanded' : ''}"
-            onclick="${onClickFn}()"
-            aria-expanded="${isExpanded ? 'true' : 'false'}"
-            aria-label="${escapeHtml(aria)}"
-            title="${escapeHtml(aria)}">
-            <span class="tvst-tickets-toggle-label">${escapeHtml(label)}</span>
-            <svg class="tvst-tickets-toggle-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                ${isExpanded
-                    ? '<polyline points="18 15 12 9 6 15"></polyline>'
-                    : '<polyline points="6 9 12 15 18 9"></polyline>'}
-            </svg>
-        </button>
-    `;
-}
-
-function renderSettingsGamificationRewardsRows() {
-    const summary = computeGamificationSummary();
-    const unlockedMap = getGamificationState().unlockedAchievements || {};
-    const expanded = Boolean(AppState.rewardsExpanded);
-    const { themeCards, posterCards, hasMore } = renderRewardSwatchesHtml(summary, unlockedMap, { expanded });
-    const totalRewardsCount = GAMIFICATION_THEMES.length + GAMIFICATION_POSTER_STYLES.length;
-    return `
-        <div class="tvst-setting-row is-stacked">
-            <div class="tvst-gamif-section-head">
-                <div class="tvst-setting-copy">
-                    <span class="tvst-setting-label">Tema visual de la app</span>
-                    <p class="tvst-setting-hint">Nivel ${summary.level} · ${escapeHtml(summary.rank)}</p>
-                </div>
-                ${hasMore ? renderGamifSectionToggleBtn(
-                    expanded,
-                    'toggleRewardsExpanded',
-                    'Ver todas las recompensas',
-                    'Colapsar recompensas',
-                    `${totalRewardsCount}`,
-                ) : ''}
-            </div>
-            <div class="tvst-reward-grid">${themeCards}</div>
-        </div>
-        <div class="tvst-setting-row is-stacked">
-            <div class="tvst-setting-copy">
-                <span class="tvst-setting-label">Acabado de pósters</span>
-                <p class="tvst-setting-hint">Aplica marcos y brillos sutiles a tus carátulas según tu nivel.</p>
-            </div>
-            <div class="tvst-reward-grid">${posterCards}</div>
-        </div>
-    `;
-}
-
-function renderProfileAchievements() {
-    const root = document.getElementById('profile-achievements-root');
-    if (!root) return;
-
-    if (!isGamificationEnabled()) {
-        root.innerHTML = '';
-        return;
-    }
-
-    const g = getGamificationState();
-    const metrics = computeGamificationMetrics();
-    const summary = computeGamificationSummary(metrics);
-    const unlockedMap = g.unlockedAchievements || {};
-    const totalCount = ACHIEVEMENTS_CATALOG.length;
-    const unlockedCount = ACHIEVEMENTS_CATALOG.filter(a => Boolean(unlockedMap[a.id])).length;
-    const filter = AppState.achievementsFilter === 'unlocked' || AppState.achievementsFilter === 'locked'
-        ? AppState.achievementsFilter
-        : 'all';
-    const category = ['all', 'movies', 'tv', 'critic', 'habits'].includes(AppState.achievementsCategory)
-        ? AppState.achievementsCategory
-        : 'all';
-
-    const filteredAchievements = ACHIEVEMENTS_CATALOG.filter((ach) => {
-        if (category !== 'all' && ach.category !== category) return false;
-        const isUnlocked = Boolean(unlockedMap[ach.id]);
-        if (filter === 'unlocked') return isUnlocked;
-        if (filter === 'locked') return !isUnlocked;
-        return true;
-    }).sort((a, b) => {
-        const aUnl = unlockedMap[a.id] ? 1 : 0;
-        const bUnl = unlockedMap[b.id] ? 1 : 0;
-        if (filter === 'all' && aUnl !== bUnl) return bUnl - aUnl;
-        if (aUnl === 0 && bUnl === 0) {
-            const aRatio = Math.min(1, (Number(a.value(metrics)) || 0) / a.target);
-            const bRatio = Math.min(1, (Number(b.value(metrics)) || 0) / b.target);
-            if (bRatio !== aRatio) return bRatio - aRatio;
-        }
-        return 0;
-    });
-
-    const isDesktop = isGamificationDesktopViewport();
-    const badgesPreviewLimit = isDesktop ? 6 : 4;
-    const badgesExpanded = Boolean(AppState.achievementsExpanded);
-    const visibleAchievements = badgesExpanded
-        ? filteredAchievements
-        : filteredAchievements.slice(0, badgesPreviewLimit);
-
-    const rewardsExpanded = Boolean(AppState.rewardsExpanded);
-    const { themeCards, posterCards, hasMore: hasMoreRewards } = renderRewardSwatchesHtml(
-        summary,
-        unlockedMap,
-        { expanded: rewardsExpanded },
-    );
-
-    const nextRankNote = summary.nextRank
-        ? `Próximo rango: ${summary.nextRank.title} · ${summary.nextRank.animalName} (Nivel ${summary.nextRank.minLevel})`
-        : 'Rango y bestia máximos alcanzados · Maestría continua hasta Nivel 250';
-
-    const totalRewardsCount = GAMIFICATION_THEMES.length + GAMIFICATION_POSTER_STYLES.length;
-    const unlockedRewardsCount =
-        GAMIFICATION_THEMES.filter(t => t.isUnlocked(summary, unlockedMap)).length +
-        GAMIFICATION_POSTER_STYLES.filter(p => p.isUnlocked(summary, unlockedMap)).length;
-
-    const categoryTabs = [
-        { id: 'all', label: 'Todas' },
-        { id: 'movies', label: 'Cine' },
-        { id: 'tv', label: 'Series' },
-        { id: 'critic', label: 'Colección' },
-        { id: 'habits', label: 'Hábitos' },
-    ];
-
-    const pendingTargets = getPendingCollectibleHydrationTargets();
-    const pendingHydrationCount = pendingTargets.moviesNeedingMeta.length + pendingTargets.collectionsNeedingDetails.length;
-    const isHydratingSagas = pendingHydrationCount > 0;
-    if (isHydratingSagas) {
-        scheduleCollectibleMetaHydration(150);
-    }
-
-    const ticketsData = computeVintageTicketsProgress();
-    const ticketsExpanded = Boolean(AppState.ticketsExpanded);
-    const ticketsPreviewLimit = isDesktop ? 4 : 2;
-
-    const genreCounts = new Map();
-    for (const t of ticketsData.allTickets) {
-        if (Array.isArray(t.generos) && t.generos.length) {
-            for (const g of t.generos) {
-                genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
-            }
-        } else {
-            genreCounts.set('Otras', (genreCounts.get('Otras') || 0) + 1);
-        }
-    }
-    const availableGenres = [...genreCounts.entries()]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
-        .map(([name, count]) => ({ name, count }));
-
-    const activeGenre = AppState.ticketsGenreFilter || 'all';
-    const activeStatus = AppState.ticketsStatusFilter || 'all';
-
-    const matchesGenre = (t) => {
-        if (activeGenre === 'all') return true;
-        if (activeGenre === 'Otras') return !t.generos || !t.generos.length;
-        return Array.isArray(t.generos) && t.generos.includes(activeGenre);
-    };
-
-    let visibleTickets = [];
-
-    if (!ticketsExpanded) {
-        if (ticketsData.completedTickets.length > 0) {
-            visibleTickets = ticketsData.completedTickets.slice(0, ticketsPreviewLimit);
-        } else if (ticketsData.inProgressTickets.length > 0) {
-            visibleTickets = ticketsData.inProgressTickets.slice(0, ticketsPreviewLimit);
-        } else {
-            visibleTickets = [];
-        }
-    } else {
-        let list = ticketsData.allTickets.filter(matchesGenre);
-        if (activeStatus === 'completed') {
-            list = list.filter(t => t.isCompleted);
-        } else if (activeStatus === 'in-progress') {
-            list = list.filter(t => !t.isCompleted);
-        }
-        visibleTickets = list;
-    }
-
-    const genreFilteredTotal = ticketsData.allTickets.filter(matchesGenre).length;
-    const genreFilteredCompleted = ticketsData.allTickets.filter(t => t.isCompleted && matchesGenre(t)).length;
-    const genreFilteredInProgress = ticketsData.allTickets.filter(t => !t.isCompleted && matchesGenre(t)).length;
-    const ticketsHasToggle = ticketsData.allTickets.length > ticketsPreviewLimit || ticketsExpanded;
-    const badgesHasToggle = filteredAchievements.length > badgesPreviewLimit || badgesExpanded;
-    const ticketsSubText = `${ticketsData.completedSagasCount} ${ticketsData.completedSagasCount === 1 ? 'completada' : 'completadas'} · ${ticketsData.inProgressCount} en curso${isHydratingSagas ? ` · analizando (${pendingHydrationCount})…` : ''}`;
-
-    root.innerHTML = `
-        <section class="tvst-section-card tvst-gamif-hero is-frame-${summary.frameTier}">
-            <div class="tvst-gamif-hero-top">
-                <div class="tvst-gamif-emblem is-frame-${summary.frameTier}" aria-hidden="true">
-                    <span class="tvst-gamif-emblem-animal">${summary.animal?.icon || GAMIFICATION_BADGE_ICONS.trophy}</span>
-                    <span class="tvst-gamif-emblem-lv">${summary.level}</span>
-                </div>
-                <div class="tvst-gamif-hero-copy">
-                    <span class="tvst-gamif-kicker">Nivel ${summary.level} · ${escapeHtml(summary.animal?.name || '')} · ${unlockedCount}/${totalCount} logros</span>
-                    <h2 class="tvst-gamif-rank">${escapeHtml(summary.rank)}</h2>
-                    <p class="tvst-gamif-xp-meta">${summary.totalXp.toLocaleString('es-ES')} XP totales · faltan ${summary.xpToNext.toLocaleString('es-ES')} XP para Nivel ${summary.level + 1}</p>
-                </div>
-            </div>
-            <div class="tvst-gamif-xp-bar" role="progressbar" aria-valuenow="${summary.pct}" aria-valuemin="0" aria-valuemax="100">
-                <div class="tvst-gamif-xp-fill" style="width:${summary.pct}%"></div>
-            </div>
-            <div class="tvst-gamif-xp-sources">
-                <span>Episodios ${summary.breakdown.episodes.toLocaleString('es-ES')} XP</span>
-                <span>·</span>
-                <span>Películas ${summary.breakdown.movies.toLocaleString('es-ES')} XP</span>
-                <span>·</span>
-                <span>Logros ${summary.breakdown.achievements.toLocaleString('es-ES')} XP</span>
-            </div>
-            <div class="tvst-gamif-next-rank">${escapeHtml(nextRankNote)}</div>
-            <details class="tvst-gamif-ranks-details">
-                <summary class="tvst-gamif-ranks-summary">Escalafón y bestiario (${GAMIFICATION_RANKS.length})</summary>
-                <div class="tvst-gamif-ranks-grid">
-                    ${GAMIFICATION_RANKS.map((r) => {
-                        const reached = summary.level >= r.minLevel;
-                        const current = summary.rankMinLevel === r.minLevel;
-                        return `
-                            <div class="tvst-gamif-rank-chip${reached ? ' is-reached' : ''}${current ? ' is-current' : ''}">
-                                <span class="tvst-gamif-animal-mini" aria-hidden="true">${r.animalIcon}</span>
-                                <div class="tvst-gamif-rank-copy">
-                                    <div class="tvst-gamif-rank-top">
-                                        <span class="tvst-gamif-rank-lv">Nv.${r.minLevel}</span>
-                                        <span class="tvst-gamif-rank-beast">${escapeHtml(r.animalName)}</span>
-                                    </div>
-                                    <span class="tvst-gamif-rank-name">${escapeHtml(r.title)}</span>
-                                </div>
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
-            </details>
-        </section>
-
-        <section class="tvst-section-card tvst-tickets-card${ticketsExpanded ? ' is-expanded' : ''}">
-            <div class="tvst-tickets-sticky-top${ticketsExpanded ? ' is-sticky' : ''}">
-                <div class="tvst-tickets-head">
-                    <div class="tvst-tickets-head-copy">
-                        <h3 class="tvst-gamif-section-title">Colecciones</h3>
-                        <p class="tvst-gamif-card-sub">${escapeHtml(ticketsSubText)}</p>
-                    </div>
-                    <div class="tvst-tickets-head-actions">
-                        <button type="button" class="tvst-tickets-refresh-btn" onclick="recheckVintageSagas()" title="Reanalizar colecciones de TMDB" aria-label="Reanalizar colecciones de TMDB">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                        </button>
-                        ${ticketsHasToggle ? renderGamifSectionToggleBtn(
-                            ticketsExpanded,
-                            'toggleTicketsExpanded',
-                            'Ver todas las colecciones',
-                            'Colapsar colecciones',
-                            `${ticketsData.allTickets.length}`,
-                        ) : ''}
-                    </div>
-                </div>
-
-                ${ticketsExpanded ? `
-                    <div class="tvst-tickets-filter-wrap">
-                        <div class="tvst-tickets-genre-bar" role="tablist" aria-label="Filtrar colecciones por género">
-                            <button type="button"
-                                class="tvst-tickets-genre-tab${activeGenre === 'all' ? ' is-active' : ''}"
-                                onclick="setTicketsGenreFilter('all')">
-                                <span>Todos los géneros</span>
-                                <span class="tvst-genre-count">(${ticketsData.allTickets.length})</span>
-                            </button>
-                            ${availableGenres.map(g => `
-                                <button type="button"
-                                    class="tvst-tickets-genre-tab${activeGenre === g.name ? ' is-active' : ''}"
-                                    onclick="setTicketsGenreFilter('${escapeHtml(g.name)}')">
-                                    <span>${escapeHtml(g.name)}</span>
-                                    <span class="tvst-genre-count">(${g.count})</span>
-                                </button>
-                            `).join('')}
-                        </div>
-                        <div class="tvst-tickets-subfilter-bar">
-                            <div class="tvst-tickets-status-pills" role="radiogroup" aria-label="Filtrar por estado">
-                                <button type="button"
-                                    class="tvst-tickets-status-pill${activeStatus === 'all' ? ' is-active' : ''}"
-                                    onclick="setTicketsStatusFilter('all')">
-                                    Todas (${genreFilteredTotal})
-                                </button>
-                                <button type="button"
-                                    class="tvst-tickets-status-pill${activeStatus === 'completed' ? ' is-active' : ''}"
-                                    onclick="setTicketsStatusFilter('completed')">
-                                    Completadas (${genreFilteredCompleted})
-                                </button>
-                                <button type="button"
-                                    class="tvst-tickets-status-pill${activeStatus === 'in-progress' ? ' is-active' : ''}"
-                                    onclick="setTicketsStatusFilter('in-progress')">
-                                    En curso (${genreFilteredInProgress})
-                                </button>
-                            </div>
-                            <span class="tvst-tickets-count-note">${visibleTickets.length} de ${ticketsData.allTickets.length}</span>
-                        </div>
-                    </div>
-                ` : ''}
-            </div>
-
-            ${visibleTickets.length ? `
-                <div class="tvst-tickets-grid">
-                    ${visibleTickets.map((ticket) => {
-                        const backdropUrl = ticket.backdrop || ticket.poster || '';
-                        const hasBanner = Boolean(backdropUrl);
-                        const metaParts = [`${ticket.watchedCount}/${ticket.totalReleased} películas`];
-                        if (ticket.isCompleted) {
-                            if (ticket.totalRuntimeLabel) metaParts.push(ticket.totalRuntimeLabel);
-                            if (ticket.avgRatingLabel) metaParts.push(`${ticket.avgRatingLabel}★`);
-                        } else {
-                            metaParts.push(ticket.remainingCount === 1 ? 'Falta 1 entrega' : `Faltan ${ticket.remainingCount}`);
-                        }
-                        const pct = Math.min(100, Math.round((ticket.watchedCount / Math.max(1, ticket.totalReleased)) * 100));
-                        return `
-                            <button type="button"
-                                class="tvst-ticket-stub${ticket.isCompleted ? ' is-issued' : ' is-in-progress'}"
-                                onclick="openVintageTicketModal(${Number(ticket.id)})">
-                                ${hasBanner ? `
-                                    <div class="tvst-ticket-backdrop" style="background-image: url('${escapeHtml(safeUrl(backdropUrl))}');" aria-hidden="true"></div>
-                                    <div class="tvst-ticket-scrim" aria-hidden="true"></div>
-                                ` : ''}
-                                <div class="tvst-ticket-stub-left">
-                                    <span class="tvst-ticket-admit">ADMIT ONE</span>
-                                    <span class="tvst-ticket-serial">${escapeHtml(ticket.serialCode)}</span>
-                                </div>
-                                <div class="tvst-ticket-tear" aria-hidden="true"></div>
-                                <div class="tvst-ticket-stub-main">
-                                    <span class="tvst-ticket-title">${escapeHtml(ticket.name)}</span>
-                                    <span class="tvst-ticket-meta">${escapeHtml(metaParts.join(' · '))}</span>
-                                    ${!ticket.isCompleted ? `
-                                        <span class="tvst-ticket-progress-track">
-                                            <span class="tvst-ticket-progress-fill" style="width:${pct}%"></span>
-                                        </span>
-                                    ` : ''}
-                                </div>
-                                ${ticket.isCompleted ? '<span class="tvst-ticket-ink-stamp">COMPLETADA</span>' : ''}
-                            </button>
-                        `;
-                    }).join('')}
-                </div>
-            ` : `
-                <p class="tvst-gamif-empty-msg">${isHydratingSagas
-                    ? 'Analizando colecciones de tu videoteca…'
-                    : (ticketsExpanded && (activeGenre !== 'all' || activeStatus !== 'all')
-                        ? 'No hay colecciones que coincidan con los filtros seleccionados.'
-                        : 'Completa sagas y colecciones de 2 o más películas para desbloquear tus colecciones.')}</p>
-            `}
-        </section>
-
-        <section class="tvst-section-card tvst-gamif-rewards-card${rewardsExpanded ? ' is-expanded' : ''}">
-            <div class="tvst-gamif-card-sticky-head${rewardsExpanded ? ' is-sticky' : ''}">
-                <div class="tvst-gamif-section-head">
-                    <div class="tvst-tickets-head-copy">
-                        <h3 class="tvst-gamif-section-title">Recompensas</h3>
-                        <p class="tvst-gamif-card-sub">${unlockedRewardsCount}/${totalRewardsCount} desbloqueadas</p>
-                    </div>
-                    ${hasMoreRewards ? renderGamifSectionToggleBtn(
-                        rewardsExpanded,
-                        'toggleRewardsExpanded',
-                        'Ver todas las recompensas',
-                        'Colapsar recompensas',
-                        `${totalRewardsCount}`,
-                    ) : ''}
-                </div>
-            </div>
-            <div class="tvst-gamif-reward-group">
-                <span class="tvst-gamif-group-label">Tema de la app</span>
-                <div class="tvst-reward-grid">${themeCards}</div>
-            </div>
-            <div class="tvst-gamif-reward-group">
-                <span class="tvst-gamif-group-label">Acabado de pósters</span>
-                <div class="tvst-reward-grid">${posterCards}</div>
-            </div>
-        </section>
-
-        <section id="wrapped-stats-section" class="tvst-section-card tvst-wrapped-section-card">
-            <div class="tvst-gamif-section-head">
-                <div class="tvst-tickets-head-copy">
-                    <h3 class="tvst-gamif-section-title">Generador de Wrapped</h3>
-                    <p class="tvst-gamif-card-sub">Crea tu tarjeta personalizada según tu nivel (Nv. ${summary.level})</p>
-                </div>
-                <button type="button" class="tvst-wrapped-trigger-btn" onclick="openWrappedGenerator({ focus: 'overview' })">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 16v-4"/><path d="M12 16V8"/><path d="M16 16v-6"/></svg>
-                    <span>Generar Wrapped</span>
-                </button>
-            </div>
-        </section>
-
-        <section class="tvst-gamif-badges-section${badgesExpanded ? ' is-expanded' : ''}">
-            <div class="tvst-gamif-badges-sticky${badgesExpanded ? ' is-sticky' : ''}">
-                <div class="tvst-gamif-section-head">
-                    <div class="tvst-tickets-head-copy">
-                        <h3 class="tvst-lists-title">Insignias</h3>
-                        <p class="tvst-gamif-card-sub">${unlockedCount}/${totalCount} conseguidas</p>
-                    </div>
-                    ${badgesHasToggle ? renderGamifSectionToggleBtn(
-                        badgesExpanded,
-                        'toggleAchievementsExpanded',
-                        'Ver todas las insignias',
-                        'Colapsar insignias',
-                        `${filteredAchievements.length}`,
-                    ) : ''}
-                </div>
-                <div class="tvst-gamif-badges-filters">
-                    <div class="tvst-picker-type-pills" role="tablist" aria-label="Filtrar estado de logros">
-                        <button type="button" class="tvst-picker-pill${filter === 'all' ? ' is-active' : ''}" onclick="setAchievementsFilter('all')">Todos</button>
-                        <button type="button" class="tvst-picker-pill${filter === 'unlocked' ? ' is-active' : ''}" onclick="setAchievementsFilter('unlocked')">Conseguidos</button>
-                        <button type="button" class="tvst-picker-pill${filter === 'locked' ? ' is-active' : ''}" onclick="setAchievementsFilter('locked')">Pendientes</button>
-                    </div>
-                    <div class="tvst-gamif-cat-row" role="tablist" aria-label="Filtrar categoría de logros">
-                        ${categoryTabs.map(c => `
-                            <button type="button"
-                                class="tvst-gamif-cat-pill${category === c.id ? ' is-active' : ''}"
-                                onclick="setAchievementsCategory('${c.id}')">${escapeHtml(c.label)}</button>
-                        `).join('')}
-                    </div>
-                </div>
-            </div>
-            <div class="tvst-gamif-badges-grid">
-                ${visibleAchievements.length
-                    ? visibleAchievements.map((ach) => {
-                        const unlockedAt = unlockedMap[ach.id];
-                        const isUnlocked = Boolean(unlockedAt);
-                        const rawCurrent = Math.max(0, Number(ach.value(metrics)) || 0);
-                        const current = isUnlocked ? ach.target : Math.min(ach.target, rawCurrent);
-                        const pct = Math.min(100, Math.round((current / ach.target) * 100));
-                        const iconSvg = GAMIFICATION_BADGE_ICONS[ach.icon] || GAMIFICATION_BADGE_ICONS.trophy;
-                        return `
-                            <article class="tvst-badge-card${isUnlocked ? ' is-unlocked' : ' is-locked'}">
-                                <div class="tvst-badge-icon">${iconSvg}</div>
-                                <div class="tvst-badge-body">
-                                    <div class="tvst-badge-head">
-                                        <h4 class="tvst-badge-title">${escapeHtml(ach.title)}</h4>
-                                        <span class="tvst-badge-xp">+${ach.xp} XP</span>
-                                    </div>
-                                    <p class="tvst-badge-desc">${escapeHtml(ach.desc)}</p>
-                                    <div class="tvst-badge-foot">
-                                        <div class="tvst-badge-track">
-                                            <div class="tvst-badge-fill" style="width:${pct}%"></div>
-                                        </div>
-                                        <span class="tvst-badge-progress">${isUnlocked ? 'Completado' : `${current}/${ach.target}`}</span>
-                                    </div>
-                                </div>
-                            </article>
-                        `;
-                    }).join('')
-                    : `<p class="tvst-gamif-empty-msg">No hay logros en esta categoría todavía.</p>`}
-            </div>
-        </section>
-    `;
-}
 
 // ============================================
 // EXPORTACIONES
@@ -15831,6 +12064,7 @@ window.App = {
 };
 
 // También exportar individualmente
+window.closeAllOpenModals = closeAllOpenModals;
 window.switchTab = switchTab;
 window.switchSubTab = switchSubTab;
 window.switchMoviesSubTab = switchMoviesSubTab;
@@ -16059,415 +12293,62 @@ function syncEpisodeChartStateForItem(item, options = {}) {
     return AppState.episodeChartState;
 }
 
-function getChartSeasonsForShow(item) {
-    return getChartSeasonsForShowCore(item, shouldIncludeSpecials());
-}
-
-function checkSeasonsRatingsReady(showId, seasons) {
-    if (typeof seasonDetailsCache === 'undefined') return false;
-    const hasRatingsCheck = typeof window.seasonPayloadHasRatings === 'function'
-        ? window.seasonPayloadHasRatings
-        : (d) => Boolean(d && Array.isArray(d.episodes) && (!d.episodes.length || d.episodes.every(ep => Object.prototype.hasOwnProperty.call(ep, 'vote_average'))));
-
-    return seasons.every((season) => {
-        const cached = seasonDetailsCache.get(`${showId}:${season.numero}`);
-        return Boolean(cached && hasRatingsCheck(cached));
-    });
-}
-
 function refreshEpisodeRatingsChartSection() {
+    if (episodeChartModule) {
+        episodeChartModule.refreshEpisodeRatingsChartSection();
+        return;
+    }
     const root = document.getElementById('episode-ratings-chart-root');
     const item = AppState.selectedItem;
     if (!root || !item || item.tipo !== 'tv') return;
-    const scrollWrap = root.querySelector('.tvst-epchart-scroll');
-    const prevScrollLeft = scrollWrap ? scrollWrap.scrollLeft : 0;
     root.innerHTML = renderEpisodeRatingsChartSection(item);
-    const nextScrollWrap = root.querySelector('.tvst-epchart-scroll');
-    if (nextScrollWrap && prevScrollLeft > 0) {
-        nextScrollWrap.scrollLeft = prevScrollLeft;
-    }
-}
-
-async function ensureEpisodeChartDataLoaded(item, options = {}) {
-    if (!item || item.tipo !== 'tv') return;
-    const showId = Number(item.id_tmdb);
-    const seasons = getChartSeasonsForShow(item);
-    if (!seasons.length) return;
-
-    const state = syncEpisodeChartStateForItem(item);
-    if (!options.force && checkSeasonsRatingsReady(showId, seasons)) {
-        state.loading = false;
-        state.error = '';
-        return;
-    }
-    if (state.loading) return;
-
-    state.loading = true;
-    state.error = '';
-    refreshEpisodeRatingsChartSection();
-
-    try {
-        const seasonNums = seasons.map(s => Number(s.numero)).filter(n => Number.isFinite(n));
-        if (typeof getSeasonsBatch === 'function') {
-            await getSeasonsBatch(showId, seasonNums, { requireRatings: true });
-        }
-        invalidateOrderedEpisodesCache(showId);
-        if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
-            state.loading = false;
-            state.error = '';
-            refreshEpisodeRatingsChartSection();
-        }
-    } catch (error) {
-        console.warn('[App] Error cargando valoraciones de episodios:', error);
-        if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
-            state.loading = false;
-            state.error = 'No se pudieron cargar las calificaciones de TMDB.';
-            refreshEpisodeRatingsChartSection();
-        }
-    }
 }
 
 function toggleEpisodeRatingsChart(showId) {
+    if (episodeChartModule) {
+        episodeChartModule.toggleEpisodeRatingsChart(showId);
+        return;
+    }
     const item = AppState.selectedItem;
     if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
     const state = syncEpisodeChartStateForItem(item);
     state.expanded = !state.expanded;
     state.touchArmedId = null;
-    if (state.expanded) {
-        const seasons = getChartSeasonsForShow(item);
-        if (seasons.length && !checkSeasonsRatingsReady(Number(showId), seasons)) {
-            void ensureEpisodeChartDataLoaded(item);
-        }
-    }
     refreshEpisodeRatingsChartSection();
+    if (state.expanded) {
+        void loadEpisodeChartModule().then((mod) => {
+            if (mod && AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === Number(showId)) {
+                mod.refreshEpisodeRatingsChartSection();
+            }
+        });
+    }
 }
 
 function selectEpisodeChartSeason(showId, seasonKey) {
-    const item = AppState.selectedItem;
-    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
-    const state = syncEpisodeChartStateForItem(item);
-    state.selectedSeason = seasonKey === 'all' ? 'all' : Number(seasonKey);
-    state.inspectedId = null;
-    state.touchArmedId = null;
-    refreshEpisodeRatingsChartSection();
+    void loadEpisodeChartModule().then(mod => mod?.selectEpisodeChartSeason(showId, seasonKey));
 }
 
 function retryEpisodeRatingsChart(showId) {
-    const item = AppState.selectedItem;
-    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
-    const state = syncEpisodeChartStateForItem(item);
-    state.error = '';
-    void ensureEpisodeChartDataLoaded(item, { force: true });
-}
-
-function buildEpisodeChartDataset(item, selectedSeason = 'all') {
-    return buildEpisodeChartDatasetCore(item, selectedSeason, {
-        shows: AppState.shows,
-        includeSpecials: shouldIncludeSpecials(),
-        spoilerFree: isSpoilerFreeEnabled(),
-        getSeasonDetails: (showId, seasonNum) => (typeof seasonDetailsCache !== 'undefined'
-            ? seasonDetailsCache.get(`${showId}:${seasonNum}`)
-            : null),
-    });
-}
-
-function renderEpisodeChartInspectorMarkup(dataset, inspectedId, showId) {
-    const point = dataset.points.find(p => p.id === inspectedId);
-    if (!point) {
-        const hint = dataset.spoilerFree
-            ? 'Toca o pasa el cursor por un punto. Los episodios no vistos permanecen ocultos.'
-            : 'Toca o pasa el cursor por un punto para ver el detalle del episodio.';
-        return `<p class="tvst-epchart-inspector-empty">${escapeHtml(hint)}</p>`;
-    }
-
-    const titleText = point.masked
-        ? 'Episodio oculto (Sin spoilers)'
-        : point.name;
-    const scoreText = point.masked
-        ? 'Nota oculta'
-        : (point.rating !== null ? `★ ${point.rating.toFixed(1)}` : 'Sin nota');
-    const votesText = point.masked ? '' : formatChartVotes(point.votes);
-    const statusBadge = !point.masked && point.isBest
-        ? '<span class="tvst-epchart-tag is-best">Mejor</span>'
-        : (!point.masked && point.isWorst ? '<span class="tvst-epchart-tag is-worst">Peor</span>' : '');
-
-    return `
-        <div class="tvst-epchart-inspector-main">
-            <div class="tvst-epchart-inspector-top">
-                <span class="tvst-epchart-inspector-code">${escapeHtml(point.code)}</span>
-                <span class="tvst-epchart-inspector-title">${escapeHtml(titleText)}</span>
-                ${statusBadge}
-            </div>
-            <div class="tvst-epchart-inspector-meta">
-                <span class="${point.masked ? 'is-masked' : (point.isBest ? 'is-best' : (point.isWorst ? 'is-worst' : 'is-score'))}">${escapeHtml(scoreText)}</span>
-                ${votesText ? `<span aria-hidden="true">·</span><span>${escapeHtml(votesText)}</span>` : ''}
-                ${point.consumed ? '<span aria-hidden="true">·</span><span class="is-watched">Visto</span>' : ''}
-            </div>
-        </div>
-        <button type="button" class="tvst-epchart-open-btn" onclick="openEpisodeDetail(${showId}, '${escapeHtml(point.id)}')">Ver episodio</button>
-    `;
-}
-
-function updateEpisodeChartInspectorDom(showId, episodeId) {
-    const item = AppState.selectedItem;
-    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
-    const state = syncEpisodeChartStateForItem(item);
-    state.inspectedId = episodeId;
-
-    const dataset = buildEpisodeChartDataset(item, state.selectedSeason);
-    const inspectorEl = document.getElementById(`tvst-epchart-inspector-${showId}`);
-    if (inspectorEl) {
-        inspectorEl.innerHTML = renderEpisodeChartInspectorMarkup(dataset, episodeId, showId);
-    }
-
-    const root = document.getElementById('episode-ratings-chart-root');
-    if (!root) return;
-    const svg = root.querySelector('.tvst-epchart-svg');
-    if (!svg) return;
-
-    const nodes = svg.querySelectorAll('.tvst-chart-node');
-    let activeX = null;
-    nodes.forEach((node) => {
-        const match = node.getAttribute('data-ep-id') === episodeId;
-        node.classList.toggle('is-active', match);
-        if (match) {
-            activeX = node.getAttribute('data-x');
-        }
-    });
-
-    const crosshair = svg.querySelector('.tvst-chart-crosshair');
-    if (crosshair) {
-        if (activeX !== null) {
-            crosshair.setAttribute('x1', activeX);
-            crosshair.setAttribute('x2', activeX);
-            crosshair.classList.remove('hidden');
-        } else {
-            crosshair.classList.add('hidden');
-        }
-    }
+    void loadEpisodeChartModule().then(mod => mod?.retryEpisodeRatingsChart(showId));
 }
 
 function onEpisodeChartPointEnter(event, showId, episodeId) {
-    if (event?.pointerType === 'touch') return;
-    updateEpisodeChartInspectorDom(showId, episodeId);
+    void loadEpisodeChartModule().then(mod => mod?.onEpisodeChartPointEnter(event, showId, episodeId));
 }
 
 function onEpisodeChartPointFocus(showId, episodeId) {
-    updateEpisodeChartInspectorDom(showId, episodeId);
+    void loadEpisodeChartModule().then(mod => mod?.onEpisodeChartPointFocus(showId, episodeId));
 }
 
 function onEpisodeChartPointClick(event, showId, episodeId) {
-    const item = AppState.selectedItem;
-    if (!item || item.tipo !== 'tv' || Number(item.id_tmdb) !== Number(showId)) return;
-    const state = syncEpisodeChartStateForItem(item);
-    const isTouchLike = event?.pointerType === 'touch'
-        || (typeof window.matchMedia === 'function' && window.matchMedia('(hover: none) and (pointer: coarse)').matches && event?.pointerType !== 'mouse');
-
-    if (isTouchLike) {
-        if (state.touchArmedId === episodeId && state.inspectedId === episodeId) {
-            state.touchArmedId = null;
-            void openEpisodeDetail(showId, episodeId);
-            return;
-        }
-        state.touchArmedId = episodeId;
-        updateEpisodeChartInspectorDom(showId, episodeId);
-        return;
-    }
-
-    updateEpisodeChartInspectorDom(showId, episodeId);
-    void openEpisodeDetail(showId, episodeId);
-}
-
-function renderEpisodeRatingsSvg(dataset, state, showId) {
-    const { points, avgRating } = dataset;
-    const n = points.length;
-    const padTop = 26;
-    const plotHeight = 148;
-    const padBottom = 34;
-    const svgHeight = padTop + plotHeight + padBottom;
-    const baselineY = padTop + plotHeight;
-    const maskedY = baselineY - 6;
-
-    const isAllView = state.selectedSeason === 'all';
-    const padX = 24;
-    const stepX = n <= 10 ? 34 : n <= 18 ? 28 : n <= 40 ? 22 : 18;
-    const svgWidth = Math.max(300, padX * 2 + Math.max(0, n - 1) * stepX);
-
-    const xOf = (idx) => {
-        if (n <= 1) return svgWidth / 2;
-        return padX + idx * ((svgWidth - padX * 2) / (n - 1));
-    };
-    const yOf = (rating) => {
-        const clamped = Math.max(0, Math.min(10, Number(rating) || 0));
-        return padTop + ((10 - clamped) / 10) * plotHeight;
-    };
-
-    const yTicks = [10, 8, 6, 4, 2, 0];
-    const gradId = `tvst-epchart-grad-${showId}-${String(state.selectedSeason).replace(/[^a-z0-9_-]/gi, '')}`;
-
-    // Season bands & dividers for "Todas"
-    let seasonDecorHtml = '';
-    if (isAllView && n > 0) {
-        const groups = [];
-        points.forEach((p, idx) => {
-            const last = groups[groups.length - 1];
-            if (!last || last.seasonNumber !== p.seasonNumber) {
-                groups.push({ seasonNumber: p.seasonNumber, startIdx: idx, endIdx: idx });
-            } else {
-                last.endIdx = idx;
-            }
-        });
-        seasonDecorHtml = groups.map((g, gIdx) => {
-            const xStart = gIdx === 0 ? 0 : (xOf(g.startIdx - 1) + xOf(g.startIdx)) / 2;
-            const xEnd = gIdx === groups.length - 1 ? svgWidth : (xOf(g.endIdx) + xOf(g.endIdx + 1)) / 2;
-            const centerX = (xStart + xEnd) / 2;
-            const label = g.seasonNumber === 0 ? 'Esp.' : `T${g.seasonNumber}`;
-            const bandClass = gIdx % 2 === 1 ? 'tvst-chart-season-band' : 'tvst-chart-season-band-alt';
-            const divider = gIdx > 0
-                ? `<line x1="${xStart.toFixed(1)}" y1="${padTop}" x2="${xStart.toFixed(1)}" y2="${(baselineY + 18).toFixed(1)}" class="tvst-chart-season-divider" />`
-                : '';
-            const bandW = Math.max(0, xEnd - xStart);
-            return `
-                <rect x="${xStart.toFixed(1)}" y="${padTop}" width="${bandW.toFixed(1)}" height="${plotHeight}" class="${bandClass}" />
-                ${divider}
-                ${bandW >= 20 ? `<text x="${centerX.toFixed(1)}" y="${(baselineY + 21).toFixed(1)}" text-anchor="middle" class="tvst-chart-x-season-label">${escapeHtml(label)}</text>` : ''}
-            `;
-        }).join('');
-    } else if (n > 0) {
-        const labelStep = n <= 14 ? 1 : n <= 26 ? 2 : n <= 50 ? 5 : 10;
-        seasonDecorHtml = points.map((p, idx) => {
-            const showTick = idx === 0 || idx === n - 1 || p.episodeNumber % labelStep === 0;
-            if (!showTick) return '';
-            const cx = xOf(idx);
-            return `<text x="${cx.toFixed(1)}" y="${(baselineY + 21).toFixed(1)}" text-anchor="middle" class="tvst-chart-x-ep-label">E${p.episodeNumber}</text>`;
-        }).join('');
-    }
-
-    // Horizontal grid lines
-    const gridHtml = yTicks.map((val) => {
-        const y = yOf(val);
-        return `<line x1="0" y1="${y.toFixed(1)}" x2="${svgWidth}" y2="${y.toFixed(1)}" class="tvst-chart-grid-line${val === 0 ? ' is-base' : ''}" />`;
-    }).join('');
-
-    // Average line
-    const avgHtml = avgRating > 0 ? (() => {
-        const avgY = yOf(avgRating);
-        return `
-            <line x1="0" y1="${avgY.toFixed(1)}" x2="${svgWidth}" y2="${avgY.toFixed(1)}" class="tvst-chart-avg-line" />
-            <text x="${(svgWidth - 6).toFixed(1)}" y="${Math.max(padTop + 10, avgY - 4).toFixed(1)}" text-anchor="end" class="tvst-chart-avg-label">Media ${avgRating.toFixed(1)}</text>
-        `;
-    })() : '';
-
-    // Contiguous curve segments across unmasked rated episodes
-    const runs = [];
-    let currentRun = [];
-    points.forEach((p, idx) => {
-        if (!p.masked && p.rating !== null) {
-            currentRun.push({ x: xOf(idx), y: yOf(p.rating) });
-        } else if (currentRun.length) {
-            runs.push(currentRun);
-            currentRun = [];
-        }
-    });
-    if (currentRun.length) runs.push(currentRun);
-
-    const curvesHtml = runs.map((run) => {
-        if (run.length < 2) return '';
-        const lineD = buildMonotoneCurvePath(run, padTop, baselineY);
-        const first = run[0];
-        const last = run[run.length - 1];
-        const areaD = `${lineD} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
-        return `
-            <path d="${areaD}" fill="url(#${gradId})" class="tvst-chart-area" />
-            <path d="${lineD}" class="tvst-chart-line" />
-        `;
-    }).join('');
-
-    // Inspected point crosshair
-    const inspectedIdx = points.findIndex(p => p.id === state.inspectedId);
-    const crosshairX = inspectedIdx >= 0 ? xOf(inspectedIdx) : 0;
-    const crosshairHtml = `<line x1="${crosshairX.toFixed(1)}" y1="${padTop}" x2="${crosshairX.toFixed(1)}" y2="${baselineY}" class="tvst-chart-crosshair${inspectedIdx >= 0 ? '' : ' hidden'}" />`;
-
-    // Interactive points
-    const nodesHtml = points.map((p, idx) => {
-        const cx = xOf(idx);
-        const hasVisibleScore = !p.masked && p.rating !== null;
-        const cy = hasVisibleScore ? yOf(p.rating) : maskedY;
-        const isActive = state.inspectedId === p.id;
-        const dotR = (p.isBest || p.isWorst) ? 5.5 : (hasVisibleScore ? 3.8 : 3.2);
-        const stateClasses = [
-            'tvst-chart-node',
-            p.masked ? 'is-masked' : (p.rating === null ? 'is-unrated' : 'is-rated'),
-            p.consumed ? 'is-consumed' : '',
-            p.isBest ? 'is-best' : '',
-            p.isWorst ? 'is-worst' : '',
-            isActive ? 'is-active' : '',
-        ].filter(Boolean).join(' ');
-
-        let callout = '';
-        if (p.isBest && hasVisibleScore) {
-            const labelY = cy - 11 < padTop + 10 ? cy + 17 : cy - 11;
-            callout = `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" class="tvst-chart-peak-label is-best">Máx ${p.rating.toFixed(1)}</text>`;
-        } else if (p.isWorst && hasVisibleScore) {
-            const labelY = cy + 17 > baselineY - 4 ? cy - 11 : cy + 17;
-            callout = `<text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" class="tvst-chart-peak-label is-worst">Mín ${p.rating.toFixed(1)}</text>`;
-        }
-
-        const ariaDesc = p.masked
-            ? `${p.code}: Episodio oculto por modo sin spoilers`
-            : `${p.code} ${p.name}: ${p.rating !== null ? p.rating.toFixed(1) : 'Sin nota'}`;
-
-        return `
-            <g class="${stateClasses}" data-ep-id="${escapeHtml(p.id)}" data-x="${cx.toFixed(1)}">
-                ${(p.isBest || p.isWorst) ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="9.5" class="tvst-chart-halo" />` : ''}
-                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7.5" class="tvst-chart-active-ring" />
-                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${dotR}" class="tvst-chart-dot" />
-                ${callout}
-                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15"
-                    class="tvst-chart-hitbox"
-                    tabindex="0"
-                    role="button"
-                    aria-label="${escapeHtml(ariaDesc)}"
-                    onpointerenter="onEpisodeChartPointEnter(event, ${showId}, '${escapeHtml(p.id)}')"
-                    onfocus="onEpisodeChartPointFocus(${showId}, '${escapeHtml(p.id)}')"
-                    onclick="onEpisodeChartPointClick(event, ${showId}, '${escapeHtml(p.id)}')"
-                    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();onEpisodeChartPointClick(event, ${showId}, '${escapeHtml(p.id)}');}" />
-            </g>
-        `;
-    }).join('');
-
-    const yAxisLabelsHtml = yTicks.map((val) => {
-        const topPct = (yOf(val) / svgHeight) * 100;
-        return `<span class="tvst-epchart-y-tick" style="top:${topPct.toFixed(2)}%">${val}</span>`;
-    }).join('');
-
-    return `
-        <div class="tvst-epchart-frame">
-            <div class="tvst-epchart-y-axis" style="height:${svgHeight}px" aria-hidden="true">
-                ${yAxisLabelsHtml}
-            </div>
-            <div class="tvst-epchart-scroll">
-                <svg class="tvst-epchart-svg" width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" role="img" aria-label="Gráfica de valoraciones por episodio">
-                    <defs>
-                        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stop-color="var(--tvst-accent)" stop-opacity="0.24" />
-                            <stop offset="100%" stop-color="var(--tvst-accent)" stop-opacity="0.01" />
-                        </linearGradient>
-                    </defs>
-                    ${seasonDecorHtml}
-                    ${gridHtml}
-                    ${avgHtml}
-                    ${crosshairHtml}
-                    ${curvesHtml}
-                    ${nodesHtml}
-                </svg>
-            </div>
-        </div>
-    `;
+    void loadEpisodeChartModule().then(mod => mod?.onEpisodeChartPointClick(event, showId, episodeId));
 }
 
 function renderEpisodeRatingsChartSection(item) {
     if (!item || item.tipo !== 'tv') return '';
+    if (episodeChartModule) {
+        return episodeChartModule.renderEpisodeRatingsChartSection(item);
+    }
     const displayMode = getEpisodeChartDisplayMode();
     if (displayMode === 'hidden') return '';
 
@@ -16494,92 +12375,11 @@ function renderEpisodeRatingsChartSection(item) {
         `;
     }
 
-    const seasons = getChartSeasonsForShow(item);
-    if (!seasons.length) {
-        return `
-            <div class="tvst-info-section tvst-epchart-section">
-                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
-                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
-                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
-                </button>
-                <div class="tvst-epchart-panel">
-                    <p class="tvst-epchart-empty">No hay temporadas disponibles para esta serie.</p>
-                </div>
-            </div>
-        `;
-    }
-
-    const ready = checkSeasonsRatingsReady(showId, seasons);
-    if (!ready && !state.error) {
-        if (!state.loading) {
-            queueMicrotask(() => {
-                if (AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
-                    void ensureEpisodeChartDataLoaded(AppState.selectedItem);
-                }
-            });
+    void loadEpisodeChartModule().then((mod) => {
+        if (mod && AppState.selectedItem?.tipo === 'tv' && Number(AppState.selectedItem.id_tmdb) === showId) {
+            mod.refreshEpisodeRatingsChartSection();
         }
-        return `
-            <div class="tvst-info-section tvst-epchart-section">
-                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
-                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
-                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
-                </button>
-                <div class="tvst-epchart-panel">
-                    <div class="tvst-epchart-skeleton" aria-busy="true" aria-label="Cargando gráfica de calificaciones">
-                        <div class="tvst-epchart-skel-line"></div>
-                        <div class="tvst-epchart-skel-canvas"></div>
-                        <p class="tvst-epchart-loading-text">Cargando valoraciones de TMDB…</p>
-                    </div>
-                </div>
-            </div>
-        `;
-    }
-
-    if (state.error) {
-        return `
-            <div class="tvst-info-section tvst-epchart-section">
-                <button type="button" class="tvst-epchart-toggle is-expanded" aria-expanded="true" onclick="toggleEpisodeRatingsChart(${showId})">
-                    <span class="tvst-epchart-toggle-label">${chartIcon}<span>Calificaciones por episodio</span></span>
-                    <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
-                </button>
-                <div class="tvst-epchart-panel">
-                    <div class="tvst-epchart-error">
-                        <p>${escapeHtml(state.error)}</p>
-                        <button type="button" class="tvst-epchart-retry-btn" onclick="retryEpisodeRatingsChart(${showId})">Reintentar</button>
-                    </div>
-                </div>
-            </div>
-        `;
-    }
-
-    const dataset = buildEpisodeChartDataset(item, state.selectedSeason);
-    const { seasonTabs, points, visibleRated, avgRating, bestEp, worstEp, spoilerFree, maskedCount } = dataset;
-
-    let metricsHtml = '';
-    if (visibleRated.length) {
-        const parts = [
-            `<span>Media <strong>${avgRating.toFixed(1)}</strong></span>`,
-            bestEp ? `<span class="tvst-epchart-metric-best">Mejor ${escapeHtml(bestEp.code)} (${bestEp.rating.toFixed(1)})</span>` : '',
-            worstEp ? `<span class="tvst-epchart-metric-worst">Peor ${escapeHtml(worstEp.code)} (${worstEp.rating.toFixed(1)})</span>` : '',
-            `<span>${visibleRated.length} puntuados</span>`,
-        ].filter(Boolean);
-        metricsHtml = parts.join('<span aria-hidden="true"> · </span>');
-    } else if (spoilerFree && maskedCount > 0) {
-        metricsHtml = `<span>${maskedCount} episodios ocultos por Modo sin spoilers</span>`;
-    } else {
-        metricsHtml = '<span>Sin valoraciones disponibles todavía</span>';
-    }
-
-    const tabsHtml = `
-        <div class="tvst-epchart-seasons" role="tablist" aria-label="Filtrar gráfica por temporada">
-            ${seasonTabs.map((tab) => {
-                const isActive = String(state.selectedSeason) === String(tab.key);
-                return `<button type="button" role="tab" aria-selected="${isActive ? 'true' : 'false'}" class="tvst-epchart-season-btn${isActive ? ' is-active' : ''}" onclick="selectEpisodeChartSeason(${showId}, '${escapeHtml(tab.key)}')">${escapeHtml(tab.label)}</button>`;
-            }).join('')}
-        </div>
-    `;
-
-    const hasAnyRenderablePoints = points.length > 0 && (visibleRated.length > 0 || (spoilerFree && maskedCount > 0));
+    });
 
     return `
         <div class="tvst-info-section tvst-epchart-section">
@@ -16588,22 +12388,11 @@ function renderEpisodeRatingsChartSection(item) {
                 <span class="tvst-epchart-toggle-action"><span>Ocultar</span>${chevronUp}</span>
             </button>
             <div class="tvst-epchart-panel">
-                <div class="tvst-epchart-metrics">${metricsHtml}</div>
-                ${tabsHtml}
-                ${hasAnyRenderablePoints ? `
-                    ${renderEpisodeRatingsSvg(dataset, state, showId)}
-                    <div id="tvst-epchart-inspector-${showId}" class="tvst-epchart-inspector">
-                        ${renderEpisodeChartInspectorMarkup(dataset, state.inspectedId, showId)}
-                    </div>
-                    <div class="tvst-epchart-legend">
-                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-accent"></span>Curva de notas</span>
-                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-best"></span>Mejor episodio</span>
-                        <span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-worst"></span>Peor episodio</span>
-                        ${spoilerFree && maskedCount > 0 ? '<span class="tvst-epchart-legend-item"><span class="tvst-epchart-dot-sample is-masked"></span>Oculto (sin spoilers)</span>' : ''}
-                    </div>
-                ` : `
-                    <p class="tvst-epchart-empty">Esta serie aún no tiene suficientes calificaciones por episodio en TMDB.</p>
-                `}
+                <div class="tvst-epchart-skeleton" aria-busy="true" aria-label="Cargando gráfica de calificaciones">
+                    <div class="tvst-epchart-skel-line"></div>
+                    <div class="tvst-epchart-skel-canvas"></div>
+                    <p class="tvst-epchart-loading-text">Cargando valoraciones de TMDB…</p>
+                </div>
             </div>
         </div>
     `;
