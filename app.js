@@ -23,6 +23,10 @@ import {
     nowIso,
     normalizeStatus,
     normalizeProviderName,
+    extractProviderTypes,
+    itemNeedsWatchProvidersRefresh,
+    getStreamingProviderNames,
+    resolvePosterProviderBadge,
     normalizePreferences,
     normalizeDeletedIds,
     normalizeDeletedListIds,
@@ -2399,6 +2403,197 @@ function renderMoviePosterGrid(movies, { showCountdown = false, showWatchToggle 
     return renderMoviePosterCardsMarkup(movies, { showCountdown, showWatchToggle });
 }
 
+const RENT_BUY_ICON_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>';
+
+let activeExploreProviderHydrationGen = 0;
+const activeLibraryProviderHydrationKeys = new Set();
+
+function getItemWatchProvidersForBadge(item, tipo) {
+    const type = tipo === 'tv' ? 'tv' : 'movie';
+    const idTmdb = Number(item?.id_tmdb);
+    if (Array.isArray(item?.watch_providers) && item.watch_providers.length) {
+        return item.watch_providers;
+    }
+    if (Number.isFinite(idTmdb) && idTmdb > 0) {
+        const libItem = getLibraryItem(type, idTmdb);
+        if (Array.isArray(libItem?.watch_providers) && libItem.watch_providers.length) {
+            return libItem.watch_providers;
+        }
+        if (typeof window.getCachedWatchProviders === 'function') {
+            const cached = window.getCachedWatchProviders(type, idTmdb);
+            if (Array.isArray(cached) && cached.length) {
+                return cached;
+            }
+        }
+    }
+    return Array.isArray(item?.watch_providers) ? item.watch_providers : [];
+}
+
+function renderPosterProviderBadgeMarkup(item, { tipo, variant = 'poster' } = {}) {
+    const safeTipo = tipo === 'tv' ? 'tv' : 'movie';
+    const providers = getItemWatchProvidersForBadge(item, safeTipo);
+    const badge = resolvePosterProviderBadge({ watch_providers: providers }, getMySubscriptions());
+    if (!badge) return '';
+
+    if (badge.mode === 'streaming' && badge.primary) {
+        const primary = badge.primary;
+        const logoUrl = primary.logo_path && typeof window.getImageUrl === 'function'
+            ? safeUrl(window.getImageUrl(primary.logo_path, 'w92'))
+            : '';
+        const initials = (primary.provider_name || '?')
+            .replace(/[^A-Za-z0-9+]/g, '')
+            .slice(0, 2)
+            .toUpperCase() || '?';
+        const namesList = badge.providers.map(entry => entry.provider_name).join(', ');
+        const label = badge.extraCount > 0 ? `Streaming en ${namesList}` : `Streaming en ${primary.provider_name}`;
+        const subClass = primary.subscribed ? ' is-subscribed' : '';
+        const fallbackClass = logoUrl ? '' : ' is-fallback';
+        const extraHtml = (badge.extraCount > 0 && variant !== 'compact')
+            ? `<span class="tvst-poster-provider-more" aria-hidden="true">+${badge.extraCount}</span>`
+            : '';
+
+        return `<span class="tvst-poster-provider is-streaming${subClass}${fallbackClass}" data-provider-badge="streaming" data-provider-name="${escapeHtml(primary.provider_name)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${logoUrl ? `<img class="tvst-poster-provider-logo" src="${escapeHtml(logoUrl)}" alt="" loading="lazy" onerror="const wrap=this.closest('.tvst-poster-provider');if(wrap){wrap.classList.add('is-fallback');}this.remove();">` : ''}<span class="tvst-poster-provider-fallback" aria-hidden="true">${escapeHtml(initials)}</span>${extraHtml}</span>`;
+    }
+
+    if (badge.mode === 'rent_buy') {
+        const label = badge.providers?.length
+            ? `Disponible en alquiler o compra (${badge.providers.join(', ')})`
+            : 'Disponible en alquiler o compra';
+        return `<span class="tvst-poster-provider is-rent-buy" data-provider-badge="rent-buy" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${RENT_BUY_ICON_SVG}</span>`;
+    }
+
+    return '';
+}
+
+function renderPosterProviderSlotMarkup(item, { tipo, variant = 'poster', placement = 'bottom-left' } = {}) {
+    const safeTipo = tipo === 'tv' ? 'tv' : 'movie';
+    const safeId = Number(item?.id_tmdb) || 0;
+    const inner = renderPosterProviderBadgeMarkup(item, { tipo: safeTipo, variant });
+    return `<div class="tvst-poster-provider-slot is-${escapeHtml(placement)} is-${escapeHtml(variant)}" data-provider-slot="${safeTipo}:${safeId}" data-provider-variant="${escapeHtml(variant)}">${inner}</div>`;
+}
+
+function updateProviderBadgeSlotsInDom(tipo, idTmdb, itemWithProviders) {
+    const safeTipo = tipo === 'tv' ? 'tv' : 'movie';
+    const safeId = Number(idTmdb) || 0;
+    if (!safeId || typeof document === 'undefined') return;
+    const slots = document.querySelectorAll(`[data-provider-slot="${safeTipo}:${safeId}"]`);
+    if (!slots.length) return;
+    slots.forEach((slot) => {
+        const variant = slot.getAttribute('data-provider-variant') || 'poster';
+        const nextHtml = renderPosterProviderBadgeMarkup(itemWithProviders, { tipo: safeTipo, variant });
+        if (slot.innerHTML !== nextHtml) {
+            slot.innerHTML = nextHtml;
+        }
+    });
+}
+
+async function hydrateLibraryItemsProviderBadges(tipo, items = [], { limit = 20 } = {}) {
+    if (typeof window.getWatchProviders !== 'function') return;
+    if (typeof hasTmdbConfig === 'function' && !hasTmdbConfig()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const safeTipo = tipo === 'tv' ? 'tv' : 'movie';
+    const seenIds = new Set();
+    const targets = [];
+
+    for (const rawItem of items || []) {
+        const idTmdb = Number(rawItem?.id_tmdb);
+        if (!Number.isFinite(idTmdb) || idTmdb <= 0 || seenIds.has(idTmdb)) continue;
+        seenIds.add(idTmdb);
+
+        const libItem = getLibraryItem(safeTipo, idTmdb) || rawItem;
+        const key = `${safeTipo}:${idTmdb}`;
+        if (!itemNeedsWatchProvidersRefresh(libItem)) continue;
+        if (failedProviderFetchKeys.has(key) || activeLibraryProviderHydrationKeys.has(key)) continue;
+
+        const cached = typeof window.getCachedWatchProviders === 'function'
+            ? window.getCachedWatchProviders(safeTipo, idTmdb)
+            : null;
+        if (Array.isArray(cached)) {
+            libItem.watch_providers = cached;
+            updateProviderBadgeSlotsInDom(safeTipo, idTmdb, libItem);
+            continue;
+        }
+
+        targets.push({ item: libItem, idTmdb, key });
+        if (targets.length >= limit) break;
+    }
+
+    if (!targets.length) return;
+    targets.forEach(t => activeLibraryProviderHydrationKeys.add(t.key));
+    let dirty = false;
+
+    try {
+        await mapPool(targets, 4, async ({ item, idTmdb, key }) => {
+            try {
+                const providers = await window.getWatchProviders(safeTipo, idTmdb);
+                item.watch_providers = Array.isArray(providers) ? providers : [];
+                failedProviderFetchKeys.delete(key);
+                dirty = true;
+                updateProviderBadgeSlotsInDom(safeTipo, idTmdb, item);
+            } catch (_) {
+                failedProviderFetchKeys.add(key);
+            } finally {
+                activeLibraryProviderHydrationKeys.delete(key);
+            }
+        });
+        if (dirty) {
+            saveLocalData();
+        }
+    } finally {
+        targets.forEach(t => activeLibraryProviderHydrationKeys.delete(t.key));
+    }
+}
+
+async function hydrateExploreProviderBadges(items = [], { limit = 20 } = {}) {
+    const gen = ++activeExploreProviderHydrationGen;
+    if (typeof window.getWatchProviders !== 'function') return;
+    if (typeof hasTmdbConfig === 'function' && !hasTmdbConfig()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const seenKeys = new Set();
+    const targets = [];
+
+    for (const item of items || []) {
+        const tipo = item?.tipo === 'tv' ? 'tv' : 'movie';
+        const idTmdb = Number(item?.id_tmdb);
+        if (!Number.isFinite(idTmdb) || idTmdb <= 0) continue;
+        const key = `${tipo}:${idTmdb}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        const libItem = getLibraryItem(tipo, idTmdb);
+        if (libItem && !itemNeedsWatchProvidersRefresh(libItem)) continue;
+        if (failedProviderFetchKeys.has(key)) continue;
+
+        const cached = typeof window.getCachedWatchProviders === 'function'
+            ? window.getCachedWatchProviders(tipo, idTmdb)
+            : null;
+        if (Array.isArray(cached)) continue;
+
+        targets.push({ tipo, idTmdb, key });
+        if (targets.length >= limit) break;
+    }
+
+    if (!targets.length) return;
+
+    await mapPool(targets, 4, async ({ tipo, idTmdb, key }) => {
+        if (gen !== activeExploreProviderHydrationGen) return;
+        try {
+            const providers = await window.getWatchProviders(tipo, idTmdb);
+            if (gen !== activeExploreProviderHydrationGen) return;
+            const normalizedProviders = Array.isArray(providers) ? providers : [];
+            const libItem = getLibraryItem(tipo, idTmdb);
+            if (libItem) {
+                libItem.watch_providers = normalizedProviders;
+            }
+            updateProviderBadgeSlotsInDom(tipo, idTmdb, { watch_providers: normalizedProviders });
+        } catch (_) {
+            failedProviderFetchKeys.add(key);
+        }
+    });
+}
+
 function renderMoviePosterCardsMarkup(movies, { showCountdown = false, showWatchToggle = false } = {}) {
     const prefs = getPreferences();
     const showTitles = Boolean(prefs.showMoviePosterTitles);
@@ -2411,11 +2606,17 @@ function renderMoviePosterCardsMarkup(movies, { showCountdown = false, showWatch
         const poster = safeUrl(movie.portada);
         const tmdbScore = Number(movie.vote_average);
         const hasTmdbScore = showRatings && Number.isFinite(tmdbScore) && tmdbScore > 0;
+        const badgeSlot = renderPosterProviderSlotMarkup(movie, {
+            tipo: 'movie',
+            variant: 'poster',
+            placement: showCountdown && countdown ? 'above-countdown' : 'bottom-left',
+        });
         const innerPoster = `
             ${poster
                 ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(movie.titulo || '')}">`
                 : `<div class="tvst-poster-fallback">${UI_ICONS.film}</div>`}
             ${hasTmdbScore ? `<span class="tvst-poster-score is-tmdb">${UI_ICONS.starSm} ${tmdbScore.toFixed(1)}</span>` : ''}
+            ${badgeSlot}
             ${showCountdown && countdown ? `<div class="tvst-poster-countdown">${escapeHtml(countdown)}</div>` : ''}
             ${showWatchToggle ? `
                 <button type="button"
@@ -2616,21 +2817,6 @@ function sortMoviesPendingList(items, mode = AppState.moviesPendingSort || 'name
     return list.sort(byName);
 }
 
-const WATCH_PROVIDER_TYPES = ['flatrate', 'rent', 'buy'];
-
-function extractProviderTypes(provider) {
-    if (!Array.isArray(provider?.types)) return [];
-    const normalized = [];
-    for (const rawType of provider.types) {
-        const type = String(rawType || '').trim().toLowerCase();
-        const mapped = (type === 'free' || type === 'ads') ? 'flatrate' : type;
-        if (WATCH_PROVIDER_TYPES.includes(mapped) && !normalized.includes(mapped)) {
-            normalized.push(mapped);
-        }
-    }
-    return normalized;
-}
-
 function getNormalizedDisplayProviders(rawProviders = []) {
     const byName = new Map();
     for (const provider of rawProviders || []) {
@@ -2705,9 +2891,7 @@ function isFeaturedProvider(name) {
 }
 
 function getMovieProviderNames(movie) {
-    return [...new Set((movie.watch_providers || [])
-        .map(p => normalizeProviderName(p.provider_name))
-        .filter(Boolean))];
+    return getStreamingProviderNames(movie);
 }
 
 function itemHasOtherProviders(item) {
@@ -3414,7 +3598,7 @@ function renderMoviesPendingList() {
             && (!Array.isArray(m.generos) || !m.generos.length || !(Number(m.runtime) > 0))
         ));
         const needsProviders = pending.some(m => (
-            !Array.isArray(m.watch_providers)
+            itemNeedsWatchProvidersRefresh(m)
             && !failedProviderFetchKeys.has(`movie:${m.id_tmdb}`)
         ));
         if (needsMeta || needsProviders) {
@@ -3429,7 +3613,7 @@ function renderMoviesPendingList() {
                         let guard = 0;
                         while (
                             guard < 10
-                            && AppState.movies.some(m => !Array.isArray(m.watch_providers) && !failedProviderFetchKeys.has(`movie:${m.id_tmdb}`))
+                            && AppState.movies.some(m => itemNeedsWatchProvidersRefresh(m) && !failedProviderFetchKeys.has(`movie:${m.id_tmdb}`))
                         ) {
                             const { fetchedCount } = await ensureProvidersForLibrary('movie');
                             if (fetchedCount > 0) shouldRerender = true;
@@ -3699,6 +3883,8 @@ function renderMoviesUpcomingList() {
             <div class="tvst-poster-grid">${renderMoviePosterGrid(grouped[label], { showCountdown: true })}</div>
         </section>
     `).join('');
+
+    void hydrateLibraryItemsProviderBadges('movie', visibleMovies, { limit: 20 });
 }
 
 function formatUpcomingDateLabel(dateString) {
@@ -3931,6 +4117,11 @@ function createEpisodeCardMarkup({
             ? `<p class="tvst-episode-title tvst-spoiler-mask">Título oculto</p>`
             : `<p class="tvst-episode-title">${escapeHtml(episode.name)}</p>`)
         : '';
+    const badgeSlot = renderPosterProviderSlotMarkup(show, {
+        tipo: 'tv',
+        variant: 'compact',
+        placement: 'bottom-left',
+    });
     return `
         <article class="tvst-episode-row${variant === 'history' ? ' is-history' : ''}${normalizeStatus(show.estado) === 'standby' ? ' is-standby' : ''}${hasSeriesProgress ? ' has-series-progress' : ''}"
             data-show-id="${show.id_tmdb}"
@@ -3938,7 +4129,7 @@ function createEpisodeCardMarkup({
             onclick="openEpisodeDetail(${show.id_tmdb}, '${epIdAttr}')"
             onkeydown="handleEpisodeRowKeydown(event, ${show.id_tmdb}, '${epIdAttr}')"
             role="button" tabindex="0">
-            <div class="tvst-episode-poster">${poster}</div>
+            <div class="tvst-episode-poster">${poster}${badgeSlot}</div>
             <div class="tvst-episode-body">
                 <a href="#" onclick="event.stopPropagation(); openDetail('tv', ${show.id_tmdb});return false;" class="tvst-show-pill"><span>${escapeHtml(show.titulo || 'Sin título')}</span>${UI_ICONS.chevronRight}</a>
                 <div class="tvst-episode-code-row">
@@ -4332,6 +4523,13 @@ function paintPendingTimeline(options = {}) {
 
     attachTimelineScrollPersistence();
     attachPendingHistoryObserver();
+
+    const visibleShows = [
+        ...continueWatching.map(entry => entry.show),
+        ...staleWatching.map(entry => entry.show),
+        ...visibleHistory.map(entry => entry.show),
+    ];
+    void hydrateLibraryItemsProviderBadges('tv', visibleShows, { limit: 20 });
 
     if (options.preserveAnchor) {
         preserveAnchorAfterHistoryLoad('pending-list', options.anchorOffset);
@@ -4835,6 +5033,7 @@ function paintUpcomingSeriesView(upcomingEpisodes, container) {
         })).join('')}
     `).join('');
     container.innerHTML = html;
+    void hydrateLibraryItemsProviderBadges('tv', visibleEpisodes.map(entry => entry.show), { limit: 20 });
     return html;
 }
 
@@ -5006,6 +5205,31 @@ async function renderProfileView() {
 
     paintProfileLibrary();
     void refreshProfileProgressInBackground();
+
+    if (!window.__seenitProfileProvidersHydrating && typeof getWatchProviders === 'function') {
+        const targetType = activeProfileTab === 'movies' ? 'movie' : 'tv';
+        const targetItems = targetType === 'movie' ? AppState.movies : AppState.shows;
+        const hasLegacyProviders = targetItems.some(item => (
+            Array.isArray(item?.watch_providers)
+            && item.watch_providers.length > 0
+            && itemNeedsWatchProvidersRefresh(item)
+            && !failedProviderFetchKeys.has(`${targetType}:${item.id_tmdb}`)
+        ));
+        if (hasLegacyProviders) {
+            window.__seenitProfileProvidersHydrating = true;
+            void (async () => {
+                try {
+                    const { fetchedCount } = await ensureProvidersForLibrary(targetType);
+                    if (fetchedCount > 0 && AppState.currentTab === 'profile') {
+                        populatePlatformFilters();
+                        paintProfileLibrary();
+                    }
+                } finally {
+                    window.__seenitProfileProvidersHydrating = false;
+                }
+            })();
+        }
+    }
 }
 
 // ============================================
@@ -6965,6 +7189,12 @@ function paintProfileLibrary(options = {}) {
         renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'movie'),
     });
 
+    if (AppState.currentProfileTab === 'movies') {
+        void hydrateLibraryItemsProviderBadges('movie', filteredMovies.slice(0, 20), { limit: 20 });
+    } else if (AppState.currentProfileTab !== 'picker' && AppState.currentProfileTab !== 'achievements') {
+        void hydrateLibraryItemsProviderBadges('tv', filteredSeries.slice(0, 20), { limit: 20 });
+    }
+
     if (!options.onlyLibrary) {
         renderProfileFavorites();
         renderProfileLists();
@@ -7106,7 +7336,7 @@ async function ensureProvidersForLibrary(tipo) {
     const items = tipo === 'movie' ? AppState.movies : AppState.shows;
     const prefix = tipo === 'movie' ? 'movie' : 'tv';
     const missing = items.filter(item => (
-        !Array.isArray(item.watch_providers)
+        itemNeedsWatchProvidersRefresh(item)
         && !failedProviderFetchKeys.has(`${prefix}:${item.id_tmdb}`)
     ));
     if (!missing.length || typeof getWatchProviders !== 'function') {
@@ -7148,7 +7378,13 @@ async function onProfilePlatformChange(kind) {
     if (value !== 'all') {
         showLoading(true);
         try {
-            await ensureProvidersForLibrary(kind === 'movies' ? 'movie' : 'tv');
+            const targetType = kind === 'movies' ? 'movie' : 'tv';
+            let guard = 0;
+            while (guard < 10) {
+                const { fetchedCount } = await ensureProvidersForLibrary(targetType);
+                if (fetchedCount === 0) break;
+                guard += 1;
+            }
             populatePlatformFilters();
             if (kind === 'movies') {
                 const el = document.getElementById('profile-movies-platform');
@@ -7203,6 +7439,11 @@ function renderProfileCardsMarkup(items, type) {
         const statusBadge = getStatusBadge(item.estado);
         const isFav = Boolean(item.favorito);
         const poster = safeUrl(item.portada);
+        const badgeSlot = renderPosterProviderSlotMarkup(item, {
+            tipo: type,
+            variant: 'poster',
+            placement: 'bottom-left',
+        });
 
         return `
         <div class="profile-card cursor-pointer flex flex-col${normalizeStatus(item.estado) === 'standby' ? ' is-standby' : ''}" onclick="openDetail('${safeType}', ${Number(item.id_tmdb)})">
@@ -7210,6 +7451,7 @@ function renderProfileCardsMarkup(items, type) {
                 ${poster ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(item.titulo || '')}" class="w-full h-full object-cover">` : `<div class="tvst-poster-fallback">${UI_ICONS.film}</div>`}
                 ${tmdbRating !== null ? `<div class="tvst-poster-score is-tmdb">${tmdbRating.toFixed(1)}</div>` : ''}
                 ${personalRating !== null ? `<div class="tvst-poster-score is-user">${UI_ICONS.starSm}<span>${personalRating.toFixed(1)}</span></div>` : ''}
+                ${badgeSlot}
                 <button type="button" class="tvst-card-fav${isFav ? ' is-active' : ''}" onclick="toggleFavoriteFromCard(event, '${safeType}', ${Number(item.id_tmdb)})" aria-label="Favorito" title="${isFav ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${UI_ICONS.star}</button>
             </div>
             <h3 class="tvst-profile-card-title">${escapeHtml(item.titulo || '')}</h3>
@@ -8655,6 +8897,12 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
     const heroScoreText = Number.isFinite(heroScore) && heroScore > 0 ? `★ ${heroScore.toFixed(1)}` : '';
     const heroTypeLabel = heroType === 'movie' ? 'Película' : 'Serie';
 
+    const heroBadgeSlot = renderPosterProviderSlotMarkup(hero, {
+        tipo: heroType,
+        variant: 'poster',
+        placement: 'hero-corner',
+    });
+
     const heroHtml = `
         <article class="tvst-trending-hero" onclick="openDetail('${heroType}', ${heroId})">
             ${heroBg ? `<img class="tvst-trending-hero-bg" src="${escapeHtml(heroBg)}" alt="">` : ''}
@@ -8679,6 +8927,7 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
                 <h3 class="tvst-trending-hero-title">${escapeHtml(hero.titulo || 'Sin título')}</h3>
                 ${hero.overview ? `<p class="tvst-trending-hero-overview">${escapeHtml(hero.overview)}</p>` : ''}
             </div>
+            ${heroBadgeSlot}
         </article>
     `;
 
@@ -8693,6 +8942,11 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
                 const tmdbScore = Number(item.vote_average);
                 const scoreText = Number.isFinite(tmdbScore) && tmdbScore > 0 ? `★ ${tmdbScore.toFixed(1)}` : '';
                 const kindLabel = tipo === 'movie' ? 'Película' : 'Serie';
+                const cardBadgeSlot = renderPosterProviderSlotMarkup(item, {
+                    tipo,
+                    variant: 'poster',
+                    placement: 'above-meta',
+                });
                 return `
                 <article class="tvst-trending-card" onclick="openDetail('${tipo}', ${idTmdb})">
                     <div class="tvst-trending-poster">
@@ -8705,6 +8959,7 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
                             ${added ? 'disabled' : ''}
                             onclick="event.stopPropagation();${added ? '' : `addItem('${tipo}', ${idTmdb})`}"
                             aria-label="${added ? 'Ya añadido' : 'Añadir'}">${added ? UI_ICONS.check : UI_ICONS.plus}</button>
+                        ${cardBadgeSlot}
                         <div class="tvst-trending-poster-meta">
                             <span>${escapeHtml(kindLabel)}</span>
                             ${scoreText ? `<span class="tvst-trending-poster-score">${escapeHtml(scoreText)}</span>` : ''}
@@ -8865,6 +9120,7 @@ async function renderExplore() {
                 </div>
                 ${renderExploreRowsMarkup(results, { showRank: true })}
             `;
+            void hydrateExploreProviderBadges(results, { limit: 20 });
         } catch (error) {
             const liveQuery = (document.getElementById('search-input')?.value || '').trim();
             if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType) return;
@@ -8886,6 +9142,7 @@ async function renderExplore() {
     if (cachedList.length) {
         list.className = 'tvst-trending-view';
         list.innerHTML = renderTrendingShowcase(cachedList, { mediaType });
+        void hydrateExploreProviderBadges(cachedList, { limit: 10 });
         return;
     }
 
@@ -8918,6 +9175,7 @@ async function renderExplore() {
         if (normalized.length) {
             list.className = 'tvst-trending-view';
             list.innerHTML = renderTrendingShowcase(normalized, { mediaType });
+            void hydrateExploreProviderBadges(normalized, { limit: 10 });
         } else {
             list.className = 'tvst-search-list';
             list.innerHTML = emptyState(
@@ -9406,6 +9664,12 @@ function renderExploreRowsMarkup(items, options = {}) {
             subLabel = formatPopularityLabel(popularitySource, tipo);
         }
 
+        const badgeSlot = renderPosterProviderSlotMarkup(item, {
+            tipo,
+            variant: 'compact',
+            placement: 'bottom-left',
+        });
+
         return `
         <article class="tvst-search-row" onclick="openDetail('${tipo}', ${idTmdb})">
             <div class="tvst-search-poster">
@@ -9413,6 +9677,7 @@ function renderExploreRowsMarkup(items, options = {}) {
                     ? `<img src="${escapeHtml(posterUrl)}" alt="">`
                     : `<div class="tvst-poster-fallback">${UI_ICONS.film}</div>`}
                 ${showRank ? `<span class="tvst-trending-rank">#${idx + 1}</span>` : ''}
+                ${badgeSlot}
             </div>
             <div class="tvst-search-body">
                 <h3 class="tvst-search-title">${escapeHtml(item.titulo || 'Sin título')}</h3>
@@ -9443,6 +9708,7 @@ function renderSearchResults(results) {
 
     list.className = 'tvst-search-list';
     list.innerHTML = renderExploreRowsMarkup(AppState.lastSearchResults, { showRank: false });
+    void hydrateExploreProviderBadges(AppState.lastSearchResults, { limit: 20 });
 }
 
 /**
@@ -10655,8 +10921,7 @@ async function openDetail(type, id_tmdb) {
         const currentCountry = getPreferredProviderCountry();
         const needsCollectibleFields = !Array.isArray(item?.paises) || (type === 'movie' && item?.coleccion === undefined);
         const needsFreshDetails = !item?.overview || !item?.credits?.cast?.length || castMissingIds || !item?.recommendations?.length || !item?.backdrop || needsCollectibleFields;
-        const needsProviders = !item?.watch_providers?.length
-            || item.watch_providers.some(p => !Array.isArray(p?.types) || !p.types.length);
+        const needsProviders = !item?.watch_providers?.length || itemNeedsWatchProvidersRefresh(item);
         const needsVideos = areTrailersEnabled() && !Array.isArray(item?.videos);
         const needsReleaseDate = type === 'movie' && Boolean(libraryItem) && libraryItem.release_date_country !== currentCountry;
 
@@ -10695,6 +10960,9 @@ async function openDetail(type, id_tmdb) {
                 libraryItem.watch_providers = watchProviders;
                 saveLocalData();
             }
+        }
+        if (Array.isArray(item?.watch_providers)) {
+            updateProviderBadgeSlotsInDom(type, id_tmdb, item);
         }
         if (Array.isArray(fetchedVideos)) {
             item.videos = fetchedVideos;

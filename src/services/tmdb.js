@@ -1201,6 +1201,19 @@ function normalizeSearchResult(item) {
     return baseData;
 }
 
+function getCachedWatchProviders(type, id) {
+    const safeType = type === 'movie' ? 'movie' : 'tv';
+    const safeId = Number(id);
+    if (!Number.isFinite(safeId) || safeId <= 0) return null;
+    const country = getPreferredProviderCountryCode();
+    const cached = getTimedCache(watchProvidersCache, `${country}:${safeType}:${safeId}`, SESSION_DETAIL_TTL_MS);
+    if (cached) return cached;
+    const detailCache = safeType === 'movie' ? movieDetailsCache : tvDetailsCache;
+    const detail = getTimedCache(detailCache, `${country}:${safeId}`, SESSION_DETAIL_TTL_MS);
+    if (Array.isArray(detail?.watch_providers)) return detail.watch_providers;
+    return null;
+}
+
 async function getWatchProviders(type, id) {
     const country = getPreferredProviderCountryCode();
     const cacheKey = `${country}:${type}:${id}`;
@@ -1735,6 +1748,7 @@ const TMDBService = {
     normalizeMovieData,
     normalizeTVData,
     normalizeSearchResult,
+    getCachedWatchProviders,
     getWatchProviders,
     getMovieRegionalReleaseDate,
     extractRegionalReleaseDate,
@@ -1774,6 +1788,7 @@ if (typeof window !== 'undefined') {
     window.normalizeMovieData = normalizeMovieData;
     window.normalizeTVData = normalizeTVData;
     window.normalizeSearchResult = normalizeSearchResult;
+    window.getCachedWatchProviders = getCachedWatchProviders;
     window.getWatchProviders = getWatchProviders;
     window.getMovieRegionalReleaseDate = getMovieRegionalReleaseDate;
     window.extractRegionalReleaseDate = extractRegionalReleaseDate;
@@ -1817,6 +1832,7 @@ export {
     normalizeTVData,
     normalizeSearchResult,
     extractWatchProvidersFromResponse,
+    getCachedWatchProviders,
     getWatchProviders,
     getMovieRegionalReleaseDate,
     extractRegionalReleaseDate,

@@ -274,6 +274,7 @@ summary:focus-visible,
 }
 
 .tvst-episode-poster {
+    position: relative;
     flex-shrink: 0;
     width: 4.35rem;
     height: 6.25rem;
@@ -367,7 +368,7 @@ summary:focus-visible,
     }
 }
 
-.tvst-episode-poster img {
+.tvst-episode-poster img:not(.tvst-poster-provider-logo) {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -712,12 +713,12 @@ summary:focus-visible,
         box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
     }
 
-    .tvst-poster-cell:hover img {
+    .tvst-poster-cell:hover img:not(.tvst-poster-provider-logo) {
         transform: scale(1.045);
     }
 }
 
-.tvst-poster-cell img {
+.tvst-poster-cell img:not(.tvst-poster-provider-logo) {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -848,6 +849,187 @@ summary:focus-visible,
     fill: currentColor;
 }
 
+/* ── Poster provider corner badges ── */
+@keyframes tvstProviderBadgeIn {
+    from {
+        opacity: 0;
+        transform: scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+.tvst-poster-provider-slot {
+    position: absolute;
+    z-index: 3;
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    animation: tvstProviderBadgeIn 0.18s var(--tvst-ease) both;
+}
+
+.tvst-poster-provider-slot:empty {
+    display: none;
+}
+
+.tvst-poster-provider-slot.is-bottom-left {
+    bottom: 0.34rem;
+    left: 0.34rem;
+}
+
+.tvst-poster-provider-slot.is-compact.is-bottom-left {
+    bottom: 0.25rem;
+    left: 0.25rem;
+}
+
+.tvst-poster-provider-slot.is-above-countdown {
+    bottom: 1.52rem;
+    left: 0.34rem;
+}
+
+.tvst-poster-provider-slot.is-above-meta {
+    bottom: 1.48rem;
+    left: 0.34rem;
+}
+
+.tvst-poster-provider-slot.is-hero-corner {
+    bottom: 0.78rem;
+    right: 0.78rem;
+}
+
+.tvst-trending-hero:has(.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider) .tvst-trending-hero-body {
+    padding-right: 3.4rem;
+}
+
+@media (min-width: 768px) {
+    .tvst-poster-provider-slot.is-above-meta {
+        bottom: 1.68rem;
+        left: 0.42rem;
+    }
+}
+
+.tvst-poster-provider {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.14rem;
+    border-radius: 0.46rem;
+    background: rgba(9, 9, 12, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+    color: #f4f4f5;
+    line-height: 1;
+    user-select: none;
+}
+
+.tvst-poster-provider.is-streaming.is-subscribed {
+    border-color: rgba(250, 204, 21, 0.72);
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(250, 204, 21, 0.22);
+}
+
+.tvst-poster-provider-logo {
+    width: 1.32rem;
+    height: 1.32rem;
+    border-radius: 0.34rem;
+    object-fit: cover;
+    display: block;
+    flex-shrink: 0;
+}
+
+.tvst-poster-provider-fallback {
+    display: none;
+    width: 1.32rem;
+    height: 1.32rem;
+    border-radius: 0.34rem;
+    background: rgba(255, 255, 255, 0.1);
+    color: #f4f4f5;
+    font-size: 0.56rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.tvst-poster-provider.is-fallback .tvst-poster-provider-fallback {
+    display: inline-flex;
+}
+
+.tvst-poster-provider-more {
+    padding: 0 0.2rem 0 0.05rem;
+    font-size: 0.58rem;
+    font-weight: 800;
+    color: #e4e4e7;
+    font-variant-numeric: tabular-nums;
+}
+
+.tvst-poster-provider.is-rent-buy {
+    width: 1.62rem;
+    height: 1.62rem;
+    justify-content: center;
+    padding: 0;
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.36);
+}
+
+.tvst-poster-provider.is-rent-buy svg {
+    width: 0.85rem;
+    height: 0.85rem;
+    display: block;
+}
+
+.tvst-poster-provider-slot.is-compact .tvst-poster-provider {
+    padding: 0.1rem;
+    border-radius: 0.38rem;
+}
+
+.tvst-poster-provider-slot.is-compact .tvst-poster-provider-logo,
+.tvst-poster-provider-slot.is-compact .tvst-poster-provider-fallback {
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 0.28rem;
+    font-size: 0.5rem;
+}
+
+.tvst-poster-provider-slot.is-compact .tvst-poster-provider.is-rent-buy {
+    width: 1.32rem;
+    height: 1.32rem;
+    padding: 0;
+}
+
+.tvst-poster-provider-slot.is-compact .tvst-poster-provider.is-rent-buy svg {
+    width: 0.74rem;
+    height: 0.74rem;
+}
+
+.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider {
+    padding: 0.2rem;
+    border-radius: 0.54rem;
+}
+
+.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider-logo,
+.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider-fallback {
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 0.4rem;
+    font-size: 0.64rem;
+}
+
+.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider.is-rent-buy {
+    width: 1.95rem;
+    height: 1.95rem;
+    padding: 0;
+}
+
+.tvst-poster-provider-slot.is-hero-corner .tvst-poster-provider.is-rent-buy svg {
+    width: 1rem;
+    height: 1rem;
+}
+
 /* ── Search list (Explore) ── */
 .tvst-explore-search-bar {
     position: sticky;
@@ -898,6 +1080,7 @@ summary:focus-visible,
 }
 
 .tvst-search-poster {
+    position: relative;
     flex-shrink: 0;
     width: 3.9rem;
     height: 5.75rem;
@@ -907,7 +1090,7 @@ summary:focus-visible,
     border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.tvst-search-poster img {
+.tvst-search-poster img:not(.tvst-poster-provider-logo) {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1309,7 +1492,7 @@ summary:focus-visible,
     transition: border-color 0.2s var(--tvst-ease), transform 0.2s var(--tvst-ease);
 }
 
-.tvst-profile-poster-wrap img {
+.tvst-profile-poster-wrap img:not(.tvst-poster-provider-logo) {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1322,7 +1505,7 @@ summary:focus-visible,
         border-color: var(--tvst-border-strong);
     }
 
-    .profile-card:hover .tvst-profile-poster-wrap img {
+    .profile-card:hover .tvst-profile-poster-wrap img:not(.tvst-poster-provider-logo) {
         transform: scale(1.04);
     }
 }
@@ -1703,7 +1886,7 @@ summary:focus-visible,
     transition: border-color 0.2s var(--tvst-ease), box-shadow 0.2s var(--tvst-ease);
 }
 
-.tvst-trending-poster img {
+.tvst-trending-poster img:not(.tvst-poster-provider-logo) {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1717,7 +1900,7 @@ summary:focus-visible,
         box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48);
     }
 
-    .tvst-trending-card:hover .tvst-trending-poster img {
+    .tvst-trending-card:hover .tvst-trending-poster img:not(.tvst-poster-provider-logo) {
         transform: scale(1.04);
     }
 }

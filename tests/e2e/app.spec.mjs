@@ -869,4 +869,300 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('filters Movies and Profile libraries by streaming providers only (excluding rent/buy)', async ({ page }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await page.addInitScript(() => {
+            localStorage.setItem('seenit_data', JSON.stringify({
+                preferences: {
+                    mySubscriptions: ['Apple TV'],
+                },
+                movies: [
+                    {
+                        id_tmdb: 501,
+                        tipo: 'movie',
+                        titulo: 'Película Streaming Netflix',
+                        estado: 'pending',
+                        fecha_estreno: '2024-03-10',
+                        generos: ['Drama'],
+                        runtime: 110,
+                        watch_providers: [
+                            { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 502,
+                        tipo: 'movie',
+                        titulo: 'Película Solo Alquiler',
+                        estado: 'pending',
+                        fecha_estreno: '2024-04-12',
+                        generos: ['Drama'],
+                        runtime: 105,
+                        watch_providers: [
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+                            { provider_id: 10, provider_name: 'Amazon Video', logo_path: '/amz.png', types: ['buy'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 601,
+                        tipo: 'tv',
+                        titulo: 'Serie Streaming Netflix',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                        episodios_emitidos: 1,
+                        episodios_vistos_count: 0,
+                        watch_providers: [
+                            { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 602,
+                        tipo: 'tv',
+                        titulo: 'Serie Solo Compra',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                        episodios_emitidos: 1,
+                        episodios_vistos_count: 0,
+                        watch_providers: [
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['buy'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-05-01T10:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        // 1. Películas -> Filtros solo lista Netflix (streaming), no Apple TV / Prime Video (alquiler/compra)
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await page.locator('#movies-pending-filters [data-filter-toggle]').click();
+        const moviePlatformChips = page.locator('#movies-pending-filters [data-filter-group="platform"] .tvst-filter-chip');
+        await expect(moviePlatformChips).toHaveText(['Todas', 'Netflix']);
+
+        // "Solo mis plataformas" (suscrito a Apple TV) no debe incluir películas donde Apple TV es solo alquiler/compra
+        await page.locator('#movies-pending-quick-bar [data-my-subs-toggle="1"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(0);
+        await page.locator('#movies-pending-quick-bar [data-my-subs-toggle="1"]').click();
+
+        await page.locator('#movies-pending-filters [data-filter-group="platform"] .tvst-filter-chip', { hasText: 'Netflix' }).click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(1);
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="501"]')).toBeVisible();
+
+        // 2. Perfil -> Series y Películas solo listan plataformas con streaming y filtran excluyendo alquiler/compra
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await expect(page.locator('#profile-series-platform option')).toHaveText(['Todas las plataformas', 'Netflix']);
+        await page.locator('#profile-series-platform').selectOption('Netflix');
+        await expect(page.locator('#profile-series-container .profile-card')).toHaveCount(1);
+        await expect(page.locator('#profile-series-container')).toContainText('Serie Streaming Netflix');
+
+        await page.locator('#profile-tab-movies').click();
+        await expect(page.locator('#profile-movies-platform option')).toHaveText(['Todas las plataformas', 'Netflix']);
+        await page.locator('#profile-movies-platform').selectOption('Netflix');
+        await expect(page.locator('#profile-movies-container .profile-card')).toHaveCount(1);
+        await expect(page.locator('#profile-movies-container')).toContainText('Película Streaming Netflix');
+
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('renders streaming logo and generic rent/buy corner badges across Series, Movies, and Explore', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/tv/601/season/1') || url.includes('/tv/602/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [{ episode_number: 1, name: 'Ep 1', air_date: '2024-01-01', vote_average: 8.0 }],
+                    }),
+                });
+            }
+            if (url.includes('/tv/601') || url.includes('/tv/602')) {
+                const isFirst = url.includes('/tv/601');
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: isFirst ? 601 : 602,
+                        name: isFirst ? 'Serie Streaming' : 'Serie Alquiler',
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2024-01-01' }],
+                    }),
+                });
+            }
+            if (url.includes('/trending/tv/day')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { id: 951, name: 'Explore Hero Streaming', first_air_date: '2025-02-01', vote_average: 8.6, overview: 'Resumen de prueba.' },
+                            { id: 952, name: 'Explore Card RentBuy', first_air_date: '2025-01-15', vote_average: 7.4 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/951/watch/providers')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: {
+                            ES: {
+                                flatrate: [{ provider_id: 337, provider_name: 'Disney Plus', logo_path: '/dp.png' }],
+                                buy: [{ provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' }],
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/952/watch/providers')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: {
+                            ES: {
+                                rent: [{ provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png' }],
+                            },
+                        },
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            localStorage.setItem('seenit_data', JSON.stringify({
+                preferences: {
+                    mySubscriptions: ['Disney+'],
+                },
+                movies: [
+                    {
+                        id_tmdb: 501,
+                        tipo: 'movie',
+                        titulo: 'Película Streaming',
+                        estado: 'pending',
+                        fecha_estreno: '2024-03-10',
+                        watch_providers: [
+                            { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 502,
+                        tipo: 'movie',
+                        titulo: 'Película Solo Alquiler',
+                        estado: 'pending',
+                        fecha_estreno: '2024-04-12',
+                        watch_providers: [
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 601,
+                        tipo: 'tv',
+                        titulo: 'Serie Streaming',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                        episodios_emitidos: 1,
+                        episodios_vistos_count: 0,
+                        watch_providers: [
+                            { provider_id: 337, provider_name: 'Disney Plus', logo_path: '/dp.png', types: ['flatrate'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 602,
+                        tipo: 'tv',
+                        titulo: 'Serie Alquiler',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                        episodios_emitidos: 1,
+                        episodios_vistos_count: 0,
+                        watch_providers: [
+                            { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['buy'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-05-01T10:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        // 1. Series -> carátula muestra logo streaming en 601 y badge genérico alquiler/compra en 602
+        const show601Badge = page.locator('#pending-list-container .tvst-episode-row[data-show-id="601"] [data-provider-badge="streaming"]');
+        const show602Badge = page.locator('#pending-list-container .tvst-episode-row[data-show-id="602"] [data-provider-badge="rent-buy"]');
+        await expect(show601Badge).toHaveAttribute('data-provider-name', 'Disney+');
+        await expect(show601Badge).toHaveClass(/is-subscribed/);
+        await expect(show602Badge).toBeVisible();
+
+        // 2. Películas -> carátula muestra logo Netflix en 501 y badge genérico alquiler/compra en 502
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        const movie501Badge = page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="501"] [data-provider-badge="streaming"]');
+        const movie502Badge = page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="502"] [data-provider-badge="rent-buy"]');
+        await expect(movie501Badge).toHaveAttribute('data-provider-name', 'Netflix');
+        await expect(movie502Badge).toBeVisible();
+
+        // 3. Explorar -> hidrata badges en segundo plano para Hero (#1) y tarjeta grid (#2) sin colisión
+        await page.locator('.tvst-bottom-nav-btn[data-tab="explore"]').click();
+        const exploreHeroBadge = page.locator('#search-results .tvst-trending-hero [data-provider-badge="streaming"]');
+        const exploreCardBadge = page.locator('#search-results .tvst-trending-card [data-provider-badge="rent-buy"]');
+        await expect(exploreHeroBadge).toHaveAttribute('data-provider-name', 'Disney+');
+        await expect(exploreHeroBadge).toHaveClass(/is-subscribed/);
+        await expect(exploreCardBadge).toBeVisible();
+
+        const noOverlap = await page.evaluate(() => {
+            const card = document.querySelector('#search-results .tvst-trending-card');
+            const badge = card?.querySelector('.tvst-poster-provider');
+            const metaText = card?.querySelector('.tvst-trending-poster-meta span');
+            if (!badge || !metaText) return false;
+            const br = badge.getBoundingClientRect();
+            const mr = metaText.getBoundingClientRect();
+            return br.bottom <= mr.top + 1;
+        });
+        expect(noOverlap).toBe(true);
+
+        expect(pageErrors).toEqual([]);
+    });
 });

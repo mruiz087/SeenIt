@@ -100,6 +100,121 @@ export function normalizeProviderName(raw) {
     return name;
 }
 
+export const WATCH_PROVIDER_TYPES = ['flatrate', 'rent', 'buy'];
+
+export function extractProviderTypes(provider) {
+    if (!Array.isArray(provider?.types)) return [];
+    const normalized = [];
+    for (const rawType of provider.types) {
+        const type = String(rawType || '').trim().toLowerCase();
+        const mapped = (type === 'free' || type === 'ads') ? 'flatrate' : type;
+        if (WATCH_PROVIDER_TYPES.includes(mapped) && !normalized.includes(mapped)) {
+            normalized.push(mapped);
+        }
+    }
+    return normalized;
+}
+
+export function isStreamingProviderEntry(provider) {
+    return extractProviderTypes(provider).includes('flatrate');
+}
+
+export function itemNeedsWatchProvidersRefresh(item) {
+    if (!Array.isArray(item?.watch_providers)) return true;
+    return item.watch_providers.some(p => !Array.isArray(p?.types) || !p.types.length);
+}
+
+export function getStreamingProviderNames(item) {
+    return [...new Set((item?.watch_providers || [])
+        .filter(isStreamingProviderEntry)
+        .map(p => normalizeProviderName(p.provider_name))
+        .filter(Boolean))];
+}
+
+export function resolvePosterProviderBadge(item, mySubscriptions = []) {
+    const rawProviders = Array.isArray(item?.watch_providers) ? item.watch_providers : [];
+    if (!rawProviders.length) return null;
+
+    const subscribedSet = new Set(
+        (Array.isArray(mySubscriptions) ? mySubscriptions : [])
+            .map(s => normalizeProviderName(s).toLowerCase())
+            .filter(Boolean),
+    );
+    const featuredOrder = new Map(FEATURED_PROVIDERS.map((name, idx) => [name.toLowerCase(), idx]));
+    const streamingByKey = new Map();
+    const rentBuyNames = [];
+    const seenRentBuy = new Set();
+    let hasRentOrBuy = false;
+
+    for (const provider of rawProviders) {
+        const canonical = normalizeProviderName(provider?.provider_name);
+        if (!canonical) continue;
+        const key = canonical.toLowerCase();
+        const types = extractProviderTypes(provider);
+        if (!types.length) continue;
+
+        if (types.includes('rent') || types.includes('buy')) {
+            hasRentOrBuy = true;
+            if (!seenRentBuy.has(key)) {
+                seenRentBuy.add(key);
+                rentBuyNames.push(canonical);
+            }
+        }
+
+        if (!types.includes('flatrate')) continue;
+
+        const isAdVariant = /\bwith\s*ads\b|\bads\b|\bstore\b/i.test(String(provider?.provider_name || ''));
+        const existing = streamingByKey.get(key);
+        if (!existing) {
+            streamingByKey.set(key, {
+                provider_name: canonical,
+                logo_path: provider?.logo_path || null,
+                isAdVariant,
+                subscribed: subscribedSet.has(key),
+                order: streamingByKey.size,
+            });
+        } else if ((!existing.logo_path && provider?.logo_path) || (existing.isAdVariant && !isAdVariant && provider?.logo_path)) {
+            existing.logo_path = provider.logo_path;
+            existing.isAdVariant = isAdVariant;
+        }
+    }
+
+    if (streamingByKey.size > 0) {
+        const sorted = [...streamingByKey.values()].sort((a, b) => {
+            const subDiff = Number(b.subscribed) - Number(a.subscribed);
+            if (subDiff !== 0) return subDiff;
+            const fa = featuredOrder.has(a.provider_name.toLowerCase()) ? featuredOrder.get(a.provider_name.toLowerCase()) : 999;
+            const fb = featuredOrder.has(b.provider_name.toLowerCase()) ? featuredOrder.get(b.provider_name.toLowerCase()) : 999;
+            if (fa !== fb) return fa - fb;
+            return a.order - b.order;
+        });
+        const primary = sorted[0];
+        return {
+            mode: 'streaming',
+            primary: {
+                provider_name: primary.provider_name,
+                logo_path: primary.logo_path,
+                subscribed: primary.subscribed,
+            },
+            extraCount: Math.max(0, sorted.length - 1),
+            providers: sorted.map(({ provider_name, logo_path, subscribed }) => ({
+                provider_name,
+                logo_path,
+                subscribed,
+            })),
+        };
+    }
+
+    if (hasRentOrBuy) {
+        return {
+            mode: 'rent_buy',
+            providers: rentBuyNames,
+        };
+    }
+
+    return null;
+}
+
 export function normalizePreferences(raw = null) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const startTab = VALID_START_TABS.has(src.startTab) ? src.startTab : DEFAULT_PREFERENCES.startTab;

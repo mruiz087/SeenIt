@@ -19,6 +19,11 @@ import {
     resetDriveStateForTests,
     restoreAccessToken,
 } from '../../src/services/drive.js';
+import {
+    getStreamingProviderNames,
+    itemNeedsWatchProvidersRefresh,
+    resolvePosterProviderBadge,
+} from '../../src/core/normalizers.js';
 
 function createMemoryStorage() {
     const store = new Map();
@@ -233,6 +238,70 @@ describe('TMDB ES module service', () => {
         })));
         const fetched = await getWatchProviders('movie', 777);
         expect(fetched).toEqual(extracted);
+
+        expect(getStreamingProviderNames({
+            watch_providers: [
+                { provider_id: 8, provider_name: 'Netflix', types: ['flatrate'] },
+                { provider_id: 541, provider_name: 'RTVE Play', types: ['free'] },
+                { provider_id: 2, provider_name: 'Apple TV', types: ['rent', 'buy'] },
+                { provider_id: 10, provider_name: 'Amazon Video', types: ['buy'] },
+            ],
+        })).toEqual(['Netflix', 'RTVE']);
+
+        expect(itemNeedsWatchProvidersRefresh({ watch_providers: undefined })).toBe(true);
+        expect(itemNeedsWatchProvidersRefresh({ watch_providers: [] })).toBe(false);
+        expect(itemNeedsWatchProvidersRefresh({
+            watch_providers: [{ provider_id: 8, provider_name: 'Netflix' }],
+        })).toBe(true);
+        expect(itemNeedsWatchProvidersRefresh({
+            watch_providers: [{ provider_id: 8, provider_name: 'Netflix', types: ['flatrate'] }],
+        })).toBe(false);
+    });
+
+    it('resolves poster provider badge prioritizing subscribed streaming, falling back to generic rent/buy', () => {
+        // Subscribed streaming provider beats non-subscribed featured streaming + ignores rent/buy when streaming exists
+        const streamingBadge = resolvePosterProviderBadge({
+            watch_providers: [
+                { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+                { provider_id: 119, provider_name: 'Amazon Prime Video', logo_path: '/pv.png', types: ['flatrate'] },
+                { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+            ],
+        }, ['Prime Video']);
+        expect(streamingBadge).toMatchObject({
+            mode: 'streaming',
+            primary: { provider_name: 'Prime Video', logo_path: '/pv.png', subscribed: true },
+            extraCount: 1,
+        });
+
+        // Free/ads count as streaming
+        const freeBadge = resolvePosterProviderBadge({
+            watch_providers: [
+                { provider_id: 541, provider_name: 'RTVE Play', logo_path: '/rtve.png', types: ['free'] },
+            ],
+        }, []);
+        expect(freeBadge).toMatchObject({
+            mode: 'streaming',
+            primary: { provider_name: 'RTVE', logo_path: '/rtve.png', subscribed: false },
+            extraCount: 0,
+        });
+
+        // Rent/buy only falls back to generic rent_buy badge even if subscribed to Apple TV
+        const rentBuyBadge = resolvePosterProviderBadge({
+            watch_providers: [
+                { provider_id: 2, provider_name: 'Apple TV', logo_path: '/atv.png', types: ['rent', 'buy'] },
+                { provider_id: 10, provider_name: 'Amazon Video', logo_path: '/amz.png', types: ['buy'] },
+            ],
+        }, ['Apple TV']);
+        expect(rentBuyBadge).toEqual({
+            mode: 'rent_buy',
+            providers: ['Apple TV', 'Prime Video'],
+        });
+
+        // Empty or legacy (without types) yields null
+        expect(resolvePosterProviderBadge({ watch_providers: [] }, ['Netflix'])).toBeNull();
+        expect(resolvePosterProviderBadge({
+            watch_providers: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
+        }, ['Netflix'])).toBeNull();
     });
 });
 
