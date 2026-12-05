@@ -24,11 +24,12 @@ export const WRAPPED_STYLE_TIERS = [
         id: 'simple',
         label: 'Esencial',
         kicker: 'Diseño simple',
-        desc: 'Fondo oscuro limpio, tipografía clara y cifras directas.',
+        desc: 'Fondo limpio, tipografía clara y cifras directas.',
         minLevel: 1,
         unlockLabel: 'Incluido',
         supportsBanner: false,
         swatch: { bg1: '#111216', bg2: '#0c0d10', accent: '#e4e4e7', accent2: '#71717a' },
+        lightSwatch: { bg1: '#ffffff', bg2: '#eef2f8', accent: '#2563eb', accent2: '#64748b' },
         isUnlocked: () => true,
     },
     {
@@ -40,6 +41,7 @@ export const WRAPPED_STYLE_TIERS = [
         unlockLabel: 'Nivel 15',
         supportsBanner: false,
         swatch: { bg1: '#161b26', bg2: '#0b0e14', accent: '#38bdf8', accent2: '#94a3b8' },
+        lightSwatch: { bg1: '#f8fafc', bg2: '#e2ebf8', accent: '#0284c7', accent2: '#475569' },
         isUnlocked: summary => summary.level >= 15,
     },
     {
@@ -51,6 +53,7 @@ export const WRAPPED_STYLE_TIERS = [
         unlockLabel: 'Nivel 30',
         supportsBanner: false,
         swatch: { bg1: '#1a0814', bg2: '#310f28', accent: '#fb7185', accent2: '#c084fc' },
+        lightSwatch: { bg1: '#fff1f5', bg2: '#fce7f3', accent: '#be123c', accent2: '#7e22ce' },
         isUnlocked: summary => summary.level >= 30,
     },
     {
@@ -62,6 +65,7 @@ export const WRAPPED_STYLE_TIERS = [
         unlockLabel: 'Nivel 50',
         supportsBanner: false,
         swatch: { bg1: '#051a16', bg2: '#131036', accent: '#34d399', accent2: '#38bdf8' },
+        lightSwatch: { bg1: '#ecfdf5', bg2: '#eef2ff', accent: '#047857', accent2: '#0284c7' },
         isUnlocked: summary => summary.level >= 50,
     },
     {
@@ -73,6 +77,7 @@ export const WRAPPED_STYLE_TIERS = [
         unlockLabel: 'Nivel 70',
         supportsBanner: true,
         swatch: { bg1: '#1c1008', bg2: '#2c150c', accent: '#fbbf24', accent2: '#fb7185' },
+        lightSwatch: { bg1: '#fffbeb', bg2: '#fef3c7', accent: '#b45309', accent2: '#be123c' },
         isUnlocked: summary => summary.level >= 70,
     },
     {
@@ -84,6 +89,7 @@ export const WRAPPED_STYLE_TIERS = [
         unlockLabel: 'Nivel 100',
         supportsBanner: true,
         swatch: { bg1: '#120b1d', bg2: '#241738', accent: '#f5c478', accent2: '#bae6fd' },
+        lightSwatch: { bg1: '#faf6ff', bg2: '#ede9fe', accent: '#b45309', accent2: '#0369a1' },
         isUnlocked: summary => summary.level >= 100,
     },
 ];
@@ -98,12 +104,84 @@ export const WRAPPED_FOCUS_OPTIONS = [
 ];
 
 export const WRAPPED_PALETTES = [
-    { id: 'graphite', label: 'Grafito', minLevel: 1, bg1: '#121318', bg2: '#090a0d', accent: '#f4f4f5', accent2: '#a1a1aa' },
-    { id: 'lime', label: 'Lima', minLevel: 1, bg1: '#0b140d', bg2: '#152a16', accent: '#bef264', accent2: '#22c55e' },
-    { id: 'crimson', label: 'Carmesí', minLevel: 15, bg1: '#1a0814', bg2: '#310f28', accent: '#fb7185', accent2: '#c084fc' },
-    { id: 'electric', label: 'Eléctrico', minLevel: 15, bg1: '#061120', bg2: '#0b2540', accent: '#38bdf8', accent2: '#2dd4bf' },
-    { id: 'emerald', label: 'Esmeralda', minLevel: 30, bg1: '#051510', bg2: '#0a2920', accent: '#34d399', accent2: '#a3e635' },
-    { id: 'imperial', label: 'Oro Real', minLevel: 50, bg1: '#0e0918', bg2: '#221536', accent: '#f5c478', accent2: '#bae6fd' },
+    {
+        id: 'graphite',
+        label: 'Grafito',
+        minLevel: 1,
+        bg1: '#121318',
+        bg2: '#090a0d',
+        accent: '#f4f4f5',
+        accent2: '#a1a1aa',
+        lightBg1: '#ffffff',
+        lightBg2: '#eef2f8',
+        lightAccent: '#2563eb',
+        lightAccent2: '#475569',
+    },
+    {
+        id: 'lime',
+        label: 'Lima',
+        minLevel: 1,
+        bg1: '#0b140d',
+        bg2: '#152a16',
+        accent: '#bef264',
+        accent2: '#22c55e',
+        lightBg1: '#f4faee',
+        lightBg2: '#e4f4d4',
+        lightAccent: '#3f8a00',
+        lightAccent2: '#15803d',
+    },
+    {
+        id: 'crimson',
+        label: 'Carmesí',
+        minLevel: 15,
+        bg1: '#1a0814',
+        bg2: '#310f28',
+        accent: '#fb7185',
+        accent2: '#c084fc',
+        lightBg1: '#fff5f7',
+        lightBg2: '#ffe4eb',
+        lightAccent: '#be123c',
+        lightAccent2: '#7e22ce',
+    },
+    {
+        id: 'electric',
+        label: 'Eléctrico',
+        minLevel: 15,
+        bg1: '#061120',
+        bg2: '#0b2540',
+        accent: '#38bdf8',
+        accent2: '#2dd4bf',
+        lightBg1: '#f0f8ff',
+        lightBg2: '#e0f2fe',
+        lightAccent: '#0369a1',
+        lightAccent2: '#0f766e',
+    },
+    {
+        id: 'emerald',
+        label: 'Esmeralda',
+        minLevel: 30,
+        bg1: '#051510',
+        bg2: '#0a2920',
+        accent: '#34d399',
+        accent2: '#a3e635',
+        lightBg1: '#f0fdf7',
+        lightBg2: '#dcfce9',
+        lightAccent: '#047857',
+        lightAccent2: '#4d7c0f',
+    },
+    {
+        id: 'imperial',
+        label: 'Oro Real',
+        minLevel: 50,
+        bg1: '#0e0918',
+        bg2: '#221536',
+        accent: '#f5c478',
+        accent2: '#bae6fd',
+        lightBg1: '#faf6ff',
+        lightBg2: '#f3ebff',
+        lightAccent: '#b45309',
+        lightAccent2: '#0369a1',
+    },
 ];
 
 let activeWrappedModalState = null;
@@ -111,6 +189,14 @@ const wrappedImageCache = new Map();
 const wrappedBannerCandidatesMap = new Map();
 let wrappedBannerSearchTimer = null;
 let wrappedRenderSeq = 0;
+
+function isWrappedLightMode() {
+    const rt = getAppRuntime();
+    if (typeof rt.getResolvedColorMode === 'function') {
+        return rt.getResolvedColorMode() === 'light';
+    }
+    return typeof document !== 'undefined' && document.documentElement?.dataset?.colorMode === 'light';
+}
 
 function extractTmdbImagePath(url) {
     const raw = String(url || '').trim();
@@ -590,21 +676,54 @@ async function renderWrappedCardCanvas(options, data) {
         bannerImg = await loadWrappedBannerImage(options.banner);
     }
 
+    const isLightMode = isWrappedLightMode();
+    const bannerMode = options.bannerLayout === 'full' ? 'full' : 'hero';
+    const hasBannerImage = Boolean(isBannerStyle && bannerImg);
+    const isFullDarkBanner = hasBannerImage && bannerMode === 'full';
+    const isHeroBannerLight = isLightMode && hasBannerImage && bannerMode === 'hero';
+    const useLightCanvas = isLightMode && !isFullDarkBanner;
+
+    const surfaceBg1 = useLightCanvas ? (palette.lightBg1 || '#ffffff') : palette.bg1;
+    const surfaceBg2 = useLightCanvas ? (palette.lightBg2 || '#eef2f8') : palette.bg2;
+    const surfaceBgEnd = useLightCanvas ? (palette.lightBg2 || '#e8eef8') : '#070709';
+    const accentDarkInk = isLegendBanner ? '#f5c478' : palette.accent;
+    const accentLightInk = isLegendBanner ? '#b45309' : (palette.lightAccent || '#2563eb');
+    const accent2LightInk = palette.lightAccent2 || '#475569';
+
+    // Top section ink stays light over photo scrim (hero/full banner), otherwise adapts to light/dark canvas
+    const topIsLight = useLightCanvas && !isHeroBannerLight;
+    const topPrimary = topIsLight ? '#0f172a' : '#ffffff';
+    const topSecondary = topIsLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.78)';
+    const topMuted = topIsLight ? 'rgba(15, 23, 42, 0.58)' : 'rgba(255, 255, 255, 0.62)';
+    const topSubtleRule = topIsLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)';
+    const topAccent = topIsLight ? accentLightInk : accentDarkInk;
+
+    // Bottom section (bars, stat grid, footer) uses light palette ink whenever canvas is light (incl. panoramic hero)
+    const botIsLight = useLightCanvas;
+    const botPrimary = botIsLight ? '#0f172a' : '#ffffff';
+    const botSecondary = botIsLight ? 'rgba(15, 23, 42, 0.7)' : 'rgba(255, 255, 255, 0.72)';
+    const botAccent = botIsLight ? accentLightInk : accentDarkInk;
+    const botAccent2 = botIsLight ? accent2LightInk : palette.accent2;
+
     // ── 1. BACKGROUND LAYER ──
     if (isSimple) {
-        ctx.fillStyle = palette.id === 'lime' ? '#0b120c' : '#111216';
+        if (useLightCanvas) {
+            ctx.fillStyle = palette.id === 'lime' ? '#f4faee' : (palette.lightBg1 || '#f8fafc');
+        } else {
+            ctx.fillStyle = palette.id === 'lime' ? '#0b120c' : '#111216';
+        }
         ctx.fillRect(0, 0, W, H);
     } else if (isEditorial) {
         const g = ctx.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, palette.bg1);
-        g.addColorStop(1, '#09090c');
+        g.addColorStop(0, surfaceBg1);
+        g.addColorStop(1, useLightCanvas ? surfaceBg2 : '#09090c');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, W, H);
     } else {
         const g = ctx.createLinearGradient(0, 0, W, H);
-        g.addColorStop(0, palette.bg1);
-        g.addColorStop(0.55, palette.bg2);
-        g.addColorStop(1, '#070709');
+        g.addColorStop(0, surfaceBg1);
+        g.addColorStop(0.55, surfaceBg2);
+        g.addColorStop(1, surfaceBgEnd);
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, W, H);
     }
@@ -612,29 +731,29 @@ async function renderWrappedCardCanvas(options, data) {
     if (isKinetic || isPrisma) {
         ctx.save();
         const orb1 = ctx.createRadialGradient(W * 0.85, H * 0.16, 40, W * 0.85, H * 0.16, 560);
-        orb1.addColorStop(0, palette.accent);
+        orb1.addColorStop(0, botAccent);
         orb1.addColorStop(1, 'transparent');
-        ctx.globalAlpha = isPrisma ? 0.34 : 0.26;
+        ctx.globalAlpha = useLightCanvas ? (isPrisma ? 0.2 : 0.15) : (isPrisma ? 0.34 : 0.26);
         ctx.fillStyle = orb1;
         ctx.fillRect(0, 0, W, H);
 
         const orb2 = ctx.createRadialGradient(W * 0.14, H * 0.78, 30, W * 0.14, H * 0.78, 540);
-        orb2.addColorStop(0, palette.accent2);
+        orb2.addColorStop(0, botAccent2);
         orb2.addColorStop(1, 'transparent');
-        ctx.globalAlpha = isPrisma ? 0.3 : 0.22;
+        ctx.globalAlpha = useLightCanvas ? (isPrisma ? 0.18 : 0.14) : (isPrisma ? 0.3 : 0.22);
         ctx.fillStyle = orb2;
         ctx.fillRect(0, 0, W, H);
 
-        ctx.globalAlpha = isPrisma ? 0.2 : 0.16;
-        ctx.strokeStyle = palette.accent;
+        ctx.globalAlpha = useLightCanvas ? (isPrisma ? 0.14 : 0.11) : (isPrisma ? 0.2 : 0.16);
+        ctx.strokeStyle = botAccent;
         ctx.lineWidth = isPrisma ? 54 : 44;
         ctx.beginPath();
         ctx.moveTo(-80, H * 0.34);
         ctx.bezierCurveTo(W * 0.32, H * 0.14, W * 0.65, H * 0.56, W + 80, H * 0.32);
         ctx.stroke();
 
-        ctx.globalAlpha = isPrisma ? 0.16 : 0.12;
-        ctx.strokeStyle = palette.accent2;
+        ctx.globalAlpha = useLightCanvas ? (isPrisma ? 0.12 : 0.09) : (isPrisma ? 0.16 : 0.12);
+        ctx.strokeStyle = botAccent2;
         ctx.lineWidth = 28;
         ctx.beginPath();
         ctx.moveTo(-80, H * 0.72);
@@ -643,8 +762,8 @@ async function renderWrappedCardCanvas(options, data) {
         ctx.restore();
 
         ctx.save();
-        ctx.fillStyle = palette.accent;
-        ctx.globalAlpha = 0.16;
+        ctx.fillStyle = botAccent;
+        ctx.globalAlpha = useLightCanvas ? 0.18 : 0.16;
         for (let gx = 740; gx <= 990; gx += 30) {
             for (let gy = 86; gy <= 236; gy += 30) {
                 ctx.beginPath();
@@ -660,16 +779,15 @@ async function renderWrappedCardCanvas(options, data) {
         ctx.translate(W * 0.5, H * 0.42);
         ctx.rotate(-0.28);
         const prismGrad = ctx.createLinearGradient(-600, -180, 600, 180);
-        prismGrad.addColorStop(0, 'rgba(255,255,255,0)');
-        prismGrad.addColorStop(0.5, 'rgba(255,255,255,0.09)');
-        prismGrad.addColorStop(1, 'rgba(255,255,255,0)');
+        prismGrad.addColorStop(0, useLightCanvas ? 'rgba(255,255,255,0)' : 'rgba(255,255,255,0)');
+        prismGrad.addColorStop(0.5, useLightCanvas ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.09)');
+        prismGrad.addColorStop(1, useLightCanvas ? 'rgba(255,255,255,0)' : 'rgba(255,255,255,0)');
         ctx.fillStyle = prismGrad;
         ctx.fillRect(-750, -140, 1500, 280);
         ctx.restore();
     }
 
     if (isBannerStyle) {
-        const bannerMode = options.bannerLayout === 'full' ? 'full' : 'hero';
         if (bannerImg) {
             ctx.save();
             if (bannerMode === 'full') {
@@ -685,9 +803,9 @@ async function renderWrappedCardCanvas(options, data) {
                 drawCoverImage(ctx, bannerImg, 0, 0, W, heroStageH);
                 const stageScrim = ctx.createLinearGradient(0, 0, 0, heroStageH + 40);
                 stageScrim.addColorStop(0, 'rgba(7, 7, 10, 0.48)');
-                stageScrim.addColorStop(0.42, 'rgba(7, 7, 10, 0.58)');
-                stageScrim.addColorStop(0.86, palette.bg1);
-                stageScrim.addColorStop(1, palette.bg1);
+                stageScrim.addColorStop(0.42, isLightMode ? 'rgba(7, 7, 10, 0.62)' : 'rgba(7, 7, 10, 0.58)');
+                stageScrim.addColorStop(isLightMode ? 0.78 : 0.86, surfaceBg1);
+                stageScrim.addColorStop(1, surfaceBg1);
                 ctx.fillStyle = stageScrim;
                 ctx.fillRect(0, 0, W, heroStageH + 44);
             }
@@ -695,9 +813,9 @@ async function renderWrappedCardCanvas(options, data) {
         } else {
             ctx.save();
             const curtain = ctx.createRadialGradient(W * 0.5, H * 0.22, 40, W * 0.5, H * 0.22, 620);
-            curtain.addColorStop(0, palette.accent);
+            curtain.addColorStop(0, botAccent);
             curtain.addColorStop(1, 'transparent');
-            ctx.globalAlpha = 0.22;
+            ctx.globalAlpha = useLightCanvas ? 0.14 : 0.22;
             ctx.fillStyle = curtain;
             ctx.fillRect(0, 0, W, H);
             ctx.restore();
@@ -706,8 +824,8 @@ async function renderWrappedCardCanvas(options, data) {
         if (isLegendBanner) {
             ctx.save();
             const halo = ctx.createRadialGradient(W * 0.5, H * 0.34, 40, W * 0.5, H * 0.34, 640);
-            halo.addColorStop(0, 'rgba(245, 196, 120, 0.2)');
-            halo.addColorStop(0.6, 'rgba(186, 230, 253, 0.08)');
+            halo.addColorStop(0, useLightCanvas ? 'rgba(217, 119, 6, 0.12)' : 'rgba(245, 196, 120, 0.2)');
+            halo.addColorStop(0.6, useLightCanvas ? 'rgba(3, 105, 161, 0.06)' : 'rgba(186, 230, 253, 0.08)');
             halo.addColorStop(1, 'transparent');
             ctx.fillStyle = halo;
             ctx.fillRect(0, 0, W, H);
@@ -718,26 +836,28 @@ async function renderWrappedCardCanvas(options, data) {
     // ── 2. FRAME LAYER ──
     if (isLegendBanner) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(245, 196, 120, 0.68)';
+        ctx.strokeStyle = useLightCanvas ? 'rgba(180, 83, 9, 0.52)' : 'rgba(245, 196, 120, 0.68)';
         ctx.lineWidth = 3;
         drawRoundedRectPath(ctx, 32, 32, W - 64, H - 64, 40);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.32)';
+        ctx.strokeStyle = useLightCanvas ? 'rgba(3, 105, 161, 0.28)' : 'rgba(186, 230, 253, 0.32)';
         ctx.lineWidth = 1.5;
         drawRoundedRectPath(ctx, 48, 48, W - 96, H - 96, 30);
         ctx.stroke();
         ctx.restore();
     } else if (!isSimple) {
         ctx.save();
-        ctx.strokeStyle = isBannerStyle ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = useLightCanvas
+            ? (isBannerStyle ? 'rgba(15, 23, 42, 0.16)' : 'rgba(15, 23, 42, 0.11)')
+            : (isBannerStyle ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.12)');
         ctx.lineWidth = 2;
         drawRoundedRectPath(ctx, 36, 36, W - 72, H - 72, 42);
         ctx.stroke();
         ctx.restore();
     } else {
         ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+        ctx.strokeStyle = useLightCanvas ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.1)';
         ctx.lineWidth = 2;
         drawRoundedRectPath(ctx, 28, 28, W - 56, H - 56, 28);
         ctx.stroke();
@@ -746,43 +866,42 @@ async function renderWrappedCardCanvas(options, data) {
 
     const padX = 88;
     const innerW = W - padX * 2;
-    const accentColor = isLegendBanner ? '#f5c478' : palette.accent;
 
     // ── 3. HEADER ROW ──
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.65)' : accentColor;
+    ctx.fillStyle = isSimple ? topMuted : topAccent;
     ctx.font = `800 26px ${fontMono}`;
     ctx.fillText('SEENIT WRAPPED', padX, 118);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.fillStyle = topSecondary;
     ctx.font = `700 26px ${fontMono}`;
     ctx.fillText(data.period === 'year' ? String(data.year) : 'HISTÓRICO', W - padX, 118);
     ctx.textAlign = 'left';
 
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.56)' : 'rgba(255, 255, 255, 0.78)';
+    ctx.fillStyle = isSimple ? topMuted : topSecondary;
     ctx.font = `700 28px ${fontSans}`;
     ctx.fillText(focus.kicker.toUpperCase(), padX, 204);
 
     const titleSize = fitCanvasFontSize(ctx, focus.title, innerW, 64, 42, '800', fontSans);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = topPrimary;
     ctx.font = `800 ${titleSize}px ${fontSans}`;
     ctx.fillText(focus.title, padX, 276);
 
     if (!isSimple) {
-        ctx.fillStyle = accentColor;
+        ctx.fillStyle = topAccent;
         ctx.fillRect(padX, 314, isEditorial ? 90 : 128, 6);
     } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fillStyle = topSubtleRule;
         ctx.fillRect(padX, 314, innerW, 2);
     }
 
     // ── 4. HERO METRIC ──
     const heroFontSize = fitCanvasFontSize(ctx, heroText, innerW, isSimple ? 116 : 138, 60, '800', fontSans);
-    ctx.fillStyle = isSimple ? '#ffffff' : accentColor;
+    ctx.fillStyle = isSimple ? topPrimary : topAccent;
     ctx.font = `800 ${heroFontSize}px ${fontSans}`;
     ctx.fillText(heroText, padX, 492);
 
-    ctx.fillStyle = 'rgba(244, 244, 245, 0.86)';
+    ctx.fillStyle = topIsLight ? 'rgba(15, 23, 42, 0.78)' : 'rgba(244, 244, 245, 0.86)';
     ctx.font = `600 30px ${fontSans}`;
     ctx.fillText(heroLabel, padX, 554, innerW);
 
@@ -793,24 +912,36 @@ async function renderWrappedCardCanvas(options, data) {
         for (let i = 0; i < genreBars.length; i += 1) {
             const [gName, gCount] = genreBars[i];
             const ratio = Math.max(0.14, gCount / maxVal);
-            ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.09)';
+            ctx.fillStyle = botIsLight
+                ? (isSimple ? 'rgba(15, 23, 42, 0.05)' : 'rgba(15, 23, 42, 0.065)')
+                : (isSimple ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.09)');
             drawRoundedRectPath(ctx, padX, cursorY, innerW, 74, isSimple ? 10 : 18);
             ctx.fill();
 
-            ctx.fillStyle = isSimple
-                ? (i === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.1)')
-                : (i === 0 ? accentColor : palette.accent2);
-            ctx.globalAlpha = isSimple ? 1 : (i === 0 ? 0.92 : 0.72);
+            if (botIsLight) {
+                ctx.fillStyle = isSimple
+                    ? (i === 0 ? 'rgba(37, 99, 235, 0.16)' : 'rgba(15, 23, 42, 0.1)')
+                    : (i === 0 ? botAccent : botAccent2);
+                ctx.globalAlpha = isSimple ? 1 : (i === 0 ? 0.94 : 0.22);
+            } else {
+                ctx.fillStyle = isSimple
+                    ? (i === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.1)')
+                    : (i === 0 ? botAccent : botAccent2);
+                ctx.globalAlpha = isSimple ? 1 : (i === 0 ? 0.92 : 0.72);
+            }
             drawRoundedRectPath(ctx, padX, cursorY, Math.round(innerW * ratio), 74, isSimple ? 10 : 18);
             ctx.fill();
             ctx.globalAlpha = 1;
 
-            ctx.fillStyle = (!isSimple && i === 0) ? '#070709' : '#ffffff';
+            const barTitleColor = botIsLight
+                ? ((!isSimple && i === 0) ? '#ffffff' : botPrimary)
+                : ((!isSimple && i === 0) ? '#070709' : '#ffffff');
+            ctx.fillStyle = barTitleColor;
             ctx.font = `800 28px ${fontSans}`;
             ctx.fillText(`${i + 1}. ${gName}`, padX + 26, cursorY + 47, innerW - 180);
 
             ctx.textAlign = 'right';
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = (!isSimple && i === 0 && botIsLight) ? '#ffffff' : botPrimary;
             ctx.font = `800 28px ${fontMono}`;
             ctx.fillText(`${gCount}`, padX + innerW - 24, cursorY + 47);
             ctx.textAlign = 'left';
@@ -824,18 +955,18 @@ async function renderWrappedCardCanvas(options, data) {
         const listRowH = genreBars ? 92 : 128;
         for (let i = 0; i < rows.length; i += 1) {
             const ry = cursorY + i * listRowH;
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+            ctx.fillStyle = botSecondary;
             ctx.font = `600 26px ${fontSans}`;
             ctx.fillText(rows[i].label, padX, ry + 54, innerW * 0.56);
 
             ctx.textAlign = 'right';
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = botPrimary;
             ctx.font = `800 40px ${fontSans}`;
             ctx.fillText(rows[i].val, W - padX, ry + 58, innerW * 0.42);
             ctx.textAlign = 'left';
 
             if (i < rows.length - 1) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.fillStyle = botIsLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.1)';
                 ctx.fillRect(padX, ry + listRowH - 18, innerW, 1.5);
             }
         }
@@ -851,29 +982,40 @@ async function renderWrappedCardCanvas(options, data) {
             const ry = cursorY + row * (rowH + cardGap);
 
             ctx.save();
-            ctx.fillStyle = isBannerStyle
-                ? 'rgba(10, 10, 14, 0.68)'
-                : (isPrisma ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.06)');
-            ctx.strokeStyle = isLegendBanner
-                ? 'rgba(245, 196, 120, 0.36)'
-                : (isPrisma ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.13)');
+            if (botIsLight) {
+                ctx.fillStyle = isBannerStyle
+                    ? 'rgba(255, 255, 255, 0.9)'
+                    : (isPrisma ? 'rgba(255, 255, 255, 0.8)' : 'rgba(255, 255, 255, 0.78)');
+                ctx.strokeStyle = isLegendBanner
+                    ? 'rgba(180, 83, 9, 0.32)'
+                    : 'rgba(15, 23, 42, 0.12)';
+            } else {
+                ctx.fillStyle = isBannerStyle
+                    ? 'rgba(10, 10, 14, 0.68)'
+                    : (isPrisma ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.06)');
+                ctx.strokeStyle = isLegendBanner
+                    ? 'rgba(245, 196, 120, 0.36)'
+                    : (isPrisma ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.13)');
+            }
             ctx.lineWidth = 2;
             drawRoundedRectPath(ctx, rx, ry, colW, rowH, isEditorial ? 16 : 24);
             ctx.fill();
             ctx.stroke();
 
             if (isPrisma || isLegendBanner) {
-                ctx.fillStyle = isLegendBanner ? 'rgba(245, 196, 120, 0.4)' : 'rgba(255, 255, 255, 0.28)';
+                ctx.fillStyle = botIsLight
+                    ? (isLegendBanner ? 'rgba(180, 83, 9, 0.32)' : 'rgba(15, 23, 42, 0.14)')
+                    : (isLegendBanner ? 'rgba(245, 196, 120, 0.4)' : 'rgba(255, 255, 255, 0.28)');
                 ctx.fillRect(rx + 28, ry + 2, colW - 56, 2);
             }
             ctx.restore();
 
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+            ctx.fillStyle = botSecondary;
             ctx.font = `600 24px ${fontSans}`;
             ctx.fillText(rows[i].label, rx + 28, ry + 54, colW - 56);
 
             const valSize = fitCanvasFontSize(ctx, rows[i].val, colW - 56, 52, 30, '800', fontSans);
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = botPrimary;
             ctx.font = `800 ${valSize}px ${fontSans}`;
             ctx.fillText(rows[i].val, rx + 28, ry + (genreBars ? 110 : 132), colW - 56);
         }
@@ -881,7 +1023,9 @@ async function renderWrappedCardCanvas(options, data) {
 
     // ── 6. FOOTER STRIP ──
     const footerTopY = H - 154;
-    ctx.strokeStyle = isLegendBanner ? 'rgba(245, 196, 120, 0.32)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.strokeStyle = botIsLight
+        ? (isLegendBanner ? 'rgba(180, 83, 9, 0.26)' : 'rgba(15, 23, 42, 0.13)')
+        : (isLegendBanner ? 'rgba(245, 196, 120, 0.32)' : 'rgba(255, 255, 255, 0.14)');
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(padX, footerTopY);
@@ -889,17 +1033,17 @@ async function renderWrappedCardCanvas(options, data) {
     ctx.stroke();
 
     if (isBannerStyle && options.banner?.title) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.74)';
+        ctx.fillStyle = botIsLight ? 'rgba(15, 23, 42, 0.7)' : 'rgba(255, 255, 255, 0.74)';
         ctx.font = `600 22px ${fontSans}`;
         ctx.fillText(`Con fondo de ${options.banner.title}`, padX, H - 178, innerW);
     }
 
-    ctx.fillStyle = isSimple ? 'rgba(255, 255, 255, 0.85)' : accentColor;
+    ctx.fillStyle = isSimple ? (botIsLight ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.85)') : botAccent;
     ctx.font = `800 28px ${fontSans}`;
     ctx.fillText(`Nivel ${data.level} · ${data.rank}`, padX, H - 96, innerW - 240);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+    ctx.fillStyle = botIsLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.76)';
     ctx.font = `800 26px ${fontMono}`;
     ctx.fillText('seenit', W - padX, H - 96);
     ctx.textAlign = 'left';
@@ -929,6 +1073,7 @@ function renderWrappedStudioControls() {
     if (!container || !activeWrappedModalState) return;
 
     const { summary, data, period, focusId, styleId, paletteId, banner, bannerLayout, bannerQuery, tmdbBannerResults, bannerSearchLoading } = activeWrappedModalState;
+    const isLight = isWrappedLightMode();
     const currentStyle = WRAPPED_STYLE_TIERS.find(s => s.id === styleId) || WRAPPED_STYLE_TIERS[0];
     const bannerTierUnlocked = summary.level >= 70;
     const showBannerPicker = bannerTierUnlocked && currentStyle.supportsBanner;
@@ -979,11 +1124,12 @@ function renderWrappedStudioControls() {
                 ${WRAPPED_STYLE_TIERS.map(tier => {
                     const unlocked = tier.isUnlocked(summary);
                     const isSelected = styleId === tier.id;
+                    const sw = (isLight && tier.lightSwatch) ? tier.lightSwatch : tier.swatch;
                     return `
                         <button type="button"
                             class="tvst-wrapped-tier-btn${isSelected ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}"
                             onclick="setWrappedStudioStyle('${tier.id}')">
-                            <span class="tvst-wrapped-tier-dot" style="--s-bg1:${tier.swatch.bg1};--s-bg2:${tier.swatch.bg2};--s-accent:${tier.swatch.accent};"></span>
+                            <span class="tvst-wrapped-tier-dot" style="--s-bg1:${sw.bg1};--s-bg2:${sw.bg2};--s-accent:${sw.accent};"></span>
                             <span class="tvst-wrapped-tier-copy">
                                 <strong>${escapeHtml(tier.label)}</strong>
                                 <small>${unlocked ? escapeHtml(tier.kicker) : escapeHtml(tier.unlockLabel)}</small>
@@ -1004,12 +1150,14 @@ function renderWrappedStudioControls() {
                 ${WRAPPED_PALETTES.map(pal => {
                     const unlocked = summary.level >= pal.minLevel;
                     const isSelected = paletteId === pal.id;
+                    const swBg = isLight ? (pal.lightBg1 || '#ffffff') : pal.bg1;
+                    const swAccent = isLight ? (pal.lightAccent || '#2563eb') : pal.accent;
                     return `
                         <button type="button"
                             class="tvst-wrapped-palette-btn${isSelected ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}"
                             title="${escapeHtml(pal.label)}${unlocked ? '' : ` (Nivel ${pal.minLevel})`}"
                             onclick="setWrappedStudioPalette('${pal.id}')">
-                            <span class="tvst-wrapped-palette-swatch" style="background:linear-gradient(135deg, ${pal.bg1} 0%, ${pal.accent} 100%);"></span>
+                            <span class="tvst-wrapped-palette-swatch" style="background:linear-gradient(135deg, ${swBg} 0%, ${swAccent} 100%);"></span>
                             <span>${escapeHtml(pal.label)}${unlocked ? '' : ` · Nv.${pal.minLevel}`}</span>
                         </button>
                     `;
@@ -1364,6 +1512,14 @@ export function closeWrappedModal() {
     wrappedRenderSeq += 1;
     document.getElementById('wrapped-modal')?.classList.add('hidden');
     activeWrappedModalState = null;
+}
+
+export function onColorModeChanged() {
+    if (!activeWrappedModalState) return;
+    const modal = document.getElementById('wrapped-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    renderWrappedStudioControls();
+    void refreshWrappedStudioPreview();
 }
 
 function getWrappedCanvasBlob(canvas) {

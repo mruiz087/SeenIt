@@ -13,6 +13,7 @@ import {
     VALID_INACTIVITY_DAYS,
     VALID_PREV_EP_RULES,
     VALID_NOTIFY_HOURS,
+    VALID_COLOR_MODES,
     VALID_GAMIF_THEMES,
     VALID_POSTER_STYLES,
     PROVIDER_COUNTRIES,
@@ -20,6 +21,7 @@ import {
     FEATURED_PROVIDERS,
     PROVIDER_OTHER,
     DEFAULT_PREFERENCES,
+    resolveColorMode,
     nowIso,
     normalizeStatus,
     normalizeProviderName,
@@ -255,6 +257,24 @@ function isUpcomingMiniCalendarEnabled() {
 
 function isGamificationEnabled() {
     return getPreferences().gamificationEnabled !== false;
+}
+
+function getColorModePreference() {
+    const mode = getPreferences().colorMode;
+    return VALID_COLOR_MODES.has(mode) ? mode : 'auto';
+}
+
+function getResolvedColorMode() {
+    return resolveColorMode(getColorModePreference());
+}
+
+function persistColorAppearanceCache(colorMode = getColorModePreference(), themeId = getPreferences().gamificationTheme || 'default') {
+    try {
+        localStorage.setItem('seenit_color_mode', VALID_COLOR_MODES.has(colorMode) ? colorMode : 'auto');
+        localStorage.setItem('seenit_color_theme', VALID_GAMIF_THEMES.has(themeId) ? themeId : 'default');
+    } catch (_) {
+        /* ignore */
+    }
 }
 
 function areCelebrationEffectsEnabled() {
@@ -8110,7 +8130,17 @@ function updatePreference(key, value) {
         if (AppState.currentTab === 'profile') {
             void renderProfileView();
         }
+    } else if (key === 'colorMode') {
+        persistColorAppearanceCache(next.colorMode, next.gamificationTheme);
+        applyGamificationAppearance();
+        wrappedModule?.onColorModeChanged?.();
+        if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
+            renderProfileAchievements();
+        }
     } else if (key === 'gamificationTheme' || key === 'posterStyle' || key === 'celebrationEffects') {
+        if (key === 'gamificationTheme') {
+            persistColorAppearanceCache(next.colorMode, next.gamificationTheme);
+        }
         applyGamificationAppearance();
         if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
             renderProfileAchievements();
@@ -8572,8 +8602,43 @@ function renderSettings() {
     const notifActive = Boolean(prefs.notificationsEnabled && notifMeta.permission === 'granted');
     const mySubs = new Set(getMySubscriptions().map(s => s.toLowerCase()));
     const providersList = typeof FEATURED_PROVIDERS !== 'undefined' ? FEATURED_PROVIDERS : [];
+    const colorMode = getColorModePreference();
+    const resolvedColorMode = getResolvedColorMode();
+    const colorModeOptions = [
+        { value: 'auto', label: 'Automático' },
+        { value: 'light', label: 'Claro' },
+        { value: 'dark', label: 'Oscuro' },
+    ];
+    const colorModeHint = colorMode === 'auto'
+        ? `Sigue la apariencia de tu dispositivo (actualmente ${resolvedColorMode === 'light' ? 'Claro' : 'Oscuro'}).`
+        : (colorMode === 'light'
+            ? 'Modo claro con acento azul vibrante y fondos tintados.'
+            : 'Modo oscuro cinematográfico.');
 
     container.innerHTML = `
+        <div class="tvst-section-card">
+            <h3 class="tvst-settings-card-title">Apariencia</h3>
+            <div class="tvst-settings-group-list">
+                <div class="tvst-setting-row is-stacked">
+                    <div class="tvst-setting-copy">
+                        <span class="tvst-setting-label">Modo de color</span>
+                        <p class="tvst-setting-hint">${escapeHtml(colorModeHint)}</p>
+                    </div>
+                    <div class="tvst-appearance-segmented" role="radiogroup" aria-label="Modo de color">
+                        ${colorModeOptions.map(opt => {
+                            const isActive = colorMode === opt.value;
+                            return `<button type="button"
+                                role="radio"
+                                aria-checked="${isActive ? 'true' : 'false'}"
+                                data-color-mode-option="${escapeHtml(opt.value)}"
+                                class="tvst-appearance-opt${isActive ? ' is-active' : ''}"
+                                onclick="updatePreference('colorMode', '${escapeHtml(opt.value)}')">${escapeHtml(opt.label)}</button>`;
+                        }).join('')}
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="tvst-section-card">
             <h3 class="tvst-settings-card-title">Visualización e interfaz</h3>
             <div class="tvst-settings-group-list">
@@ -12120,6 +12185,24 @@ function setupEventListeners() {
             'episode-rewatch-modal': () => resolveWatchedEpisodeModal('cancel'),
         },
     });
+    if (typeof window.matchMedia === 'function') {
+        const colorSchemeMq = window.matchMedia('(prefers-color-scheme: light)');
+        const onSystemColorSchemeChange = () => {
+            if (getColorModePreference() !== 'auto') return;
+            applyGamificationAppearance();
+            wrappedModule?.onColorModeChanged?.();
+            if (AppState.currentTab === 'settings') {
+                renderSettings();
+            } else if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
+                renderProfileAchievements();
+            }
+        };
+        if (typeof colorSchemeMq.addEventListener === 'function') {
+            colorSchemeMq.addEventListener('change', onSystemColorSchemeChange);
+        } else if (typeof colorSchemeMq.addListener === 'function') {
+            colorSchemeMq.addListener(onSystemColorSchemeChange);
+        }
+    }
     console.log('[App] Event listeners configurados');
 }
 
@@ -12137,17 +12220,17 @@ let idlePrefetchStarted = false;
 let pendingGamificationEvalOptions = null;
 
 const BOOT_GAMIFICATION_THEMES = [
-    { id: 'default', minLevel: 1, metaColor: '#070709' },
-    { id: 'oled', minLevel: 10, metaColor: '#000000' },
-    { id: 'cinema', minLevel: 20, metaColor: '#0d0a08' },
-    { id: 'neon', minLevel: 30, metaColor: '#060912' },
-    { id: 'emerald', minLevel: 40, metaColor: '#050b09' },
-    { id: 'terracotta', minLevel: 50, metaColor: '#0f0805' },
-    { id: 'crimson', minLevel: 60, metaColor: '#0e0609' },
-    { id: 'royal', minLevel: 70, metaColor: '#080612' },
-    { id: 'solaris', minLevel: 80, metaColor: '#0b0905' },
-    { id: 'platinum', minLevel: 90, metaColor: '#06090e' },
-    { id: 'imperial', minLevel: 100, metaColor: '#09060b' },
+    { id: 'default', minLevel: 1, metaColor: '#070709', lightMetaColor: '#f4f6fb' },
+    { id: 'oled', minLevel: 10, metaColor: '#000000', lightMetaColor: '#ffffff' },
+    { id: 'cinema', minLevel: 20, metaColor: '#0d0a08', lightMetaColor: '#faf7f2' },
+    { id: 'neon', minLevel: 30, metaColor: '#060912', lightMetaColor: '#f1f8fd' },
+    { id: 'emerald', minLevel: 40, metaColor: '#050b09', lightMetaColor: '#f1fbf7' },
+    { id: 'terracotta', minLevel: 50, metaColor: '#0f0805', lightMetaColor: '#fbf6f2' },
+    { id: 'crimson', minLevel: 60, metaColor: '#0e0609', lightMetaColor: '#fdf3f6' },
+    { id: 'royal', minLevel: 70, metaColor: '#080612', lightMetaColor: '#f6f3fe' },
+    { id: 'solaris', minLevel: 80, metaColor: '#0b0905', lightMetaColor: '#fcf9ef' },
+    { id: 'platinum', minLevel: 90, metaColor: '#06090e', lightMetaColor: '#f3f6fa' },
+    { id: 'imperial', minLevel: 100, metaColor: '#09060b', lightMetaColor: '#faf6ee' },
 ];
 
 const BOOT_POSTER_STYLES = [
@@ -12172,6 +12255,9 @@ function syncRuntimeBridge() {
         getItemYearString,
         getPreferences,
         updatePreference,
+        getColorModePreference,
+        getResolvedColorMode,
+        persistColorAppearanceCache,
         isGamificationEnabled,
         areCelebrationEffectsEnabled,
         isSpoilerFreeEnabled,
@@ -12296,6 +12382,8 @@ function applyGamificationAppearance() {
     const knownLevel = Math.max(1, Number(getGamificationState().lastKnownLevel) || 1);
     const gamifOn = isGamificationEnabled();
     const prefs = getPreferences();
+    const colorModePref = getColorModePreference();
+    const resolvedColorMode = getResolvedColorMode();
 
     const desiredTheme = gamifOn ? (prefs.gamificationTheme || 'default') : 'default';
     const themeObj = BOOT_GAMIFICATION_THEMES.find(t => t.id === desiredTheme && knownLevel >= t.minLevel)
@@ -12306,6 +12394,11 @@ function applyGamificationAppearance() {
         || BOOT_POSTER_STYLES[0];
 
     const root = document.documentElement;
+    root.setAttribute('data-color-mode', resolvedColorMode);
+    root.classList.toggle('dark', resolvedColorMode === 'dark');
+    root.classList.toggle('light', resolvedColorMode === 'light');
+    root.style.colorScheme = resolvedColorMode;
+
     if (themeObj.id === 'default') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeObj.id);
 
@@ -12315,9 +12408,13 @@ function applyGamificationAppearance() {
     root.removeAttribute('data-detail-style');
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme && themeObj.metaColor) {
-        metaTheme.setAttribute('content', themeObj.metaColor);
+    if (metaTheme) {
+        const nextMeta = resolvedColorMode === 'light'
+            ? (themeObj.lightMetaColor || '#f4f6fb')
+            : (themeObj.metaColor || '#070709');
+        metaTheme.setAttribute('content', nextMeta);
     }
+    persistColorAppearanceCache(colorModePref, themeObj.id);
     applySelectorSkinClass();
 }
 
@@ -12422,7 +12519,7 @@ function renderSettingsGamificationRewardsRows() {
         return gamificationModule.renderSettingsGamificationRewardsRows();
     }
     void loadGamificationModule().then((mod) => {
-        if (mod && AppState.currentTab === 'profile' && AppState.currentProfileTab === 'settings') {
+        if (mod && AppState.currentTab === 'settings') {
             const el = document.getElementById('settings-gamif-rewards-root');
             if (el) el.innerHTML = mod.renderSettingsGamificationRewardsRows();
         }
@@ -12864,6 +12961,8 @@ window.onListSearchInput = onListSearchInput;
 window.onListStatusFilterChange = onListStatusFilterChange;
 window.mergeLibraries = mergeLibraries;
 window.applyGamificationAppearance = applyGamificationAppearance;
+window.getResolvedColorMode = getResolvedColorMode;
+window.resolveColorMode = resolveColorMode;
 window.clearItemTombstone = clearItemTombstone;
 window.flushSaveLocalData = flushSaveLocalData;
 window.saveLocalDataImmediate = saveLocalDataImmediate;

@@ -1490,4 +1490,72 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('supports Auto/Light/Dark color mode, tracks OS preference in Auto mode, and adapts gamification & Wrapped', async ({ page }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        // 1. OS en modo claro -> por defecto (Automático) resuelve a claro desde el Gate inicial
+        await page.emulateMedia({ colorScheme: 'light' });
+        await page.goto('/');
+
+        await expect(page.locator('#drive-gate')).toBeVisible();
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
+        const lightAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--tvst-accent').trim());
+        expect(lightAccent.toLowerCase()).toBe('#2563eb');
+
+        // 2. Entrar en local y comprobar selector segmentado en Ajustes -> Preferencias
+        await page.locator('#btn-drive-gate-local').click();
+        await page.locator('.tvst-bottom-nav-btn[data-tab="settings"]').click();
+        await expect(page.locator('.tvst-appearance-segmented')).toBeVisible();
+        await expect(page.locator('[data-color-mode-option="auto"]')).toHaveAttribute('aria-checked', 'true');
+
+        // Cambiar OS a oscuro mientras sigue en Automático -> debe cambiar en vivo a oscuro
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'dark');
+        const darkAccent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--tvst-accent').trim());
+        expect(darkAccent.toLowerCase()).toBe('#facc15');
+
+        // 3. Seleccionar explícitamente Claro -> persiste aunque OS esté oscuro
+        await page.locator('[data-color-mode-option="light"]').click();
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
+        await expect(page.locator('[data-color-mode-option="light"]')).toHaveAttribute('aria-checked', 'true');
+        await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f4f6fb');
+        expect(await page.evaluate(() => localStorage.getItem('seenit_color_mode'))).toBe('light');
+
+        // 3b. El botón "Ver todas" / "Colapsar" de Tema visual de la app en Ajustes expande y colapsa las recompensas
+        const settingsRewardsToggle = page.locator('#settings-gamif-rewards-root .tvst-tickets-toggle-btn');
+        await expect(settingsRewardsToggle).toBeVisible();
+        await expect(settingsRewardsToggle).toHaveAttribute('aria-expanded', 'false');
+        const collapsedTileCount = await page.locator('#settings-gamif-rewards-root .tvst-reward-tile').count();
+        expect(collapsedTileCount).toBeLessThan(19);
+        await settingsRewardsToggle.click();
+        await expect(settingsRewardsToggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator('#settings-gamif-rewards-root .tvst-reward-tile')).toHaveCount(19);
+        await settingsRewardsToggle.click();
+        await expect(settingsRewardsToggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.locator('#settings-gamif-rewards-root .tvst-reward-tile')).toHaveCount(collapsedTileCount);
+
+        // 4. Perfil -> Logros y Recompensas muestra variantes adaptadas en Claro y abre Estudio Wrapped
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('#profile-tab-achievements').click();
+        await expect(page.locator('#profile-achievements-root')).toContainText('Zafiro Día');
+
+        await page.evaluate(() => window.openWrappedGenerator?.({ focus: 'overview' }));
+        await expect(page.locator('#wrapped-modal')).toBeVisible();
+        await expect(page.locator('#wrapped-preview-img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+
+        // Cambiar a Oscuro desde API de preferencias mientras Wrapped está abierto también actualiza sin errores
+        await page.evaluate(() => window.updatePreference?.('colorMode', 'dark'));
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'dark');
+        await page.evaluate(() => window.updatePreference?.('colorMode', 'light'));
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
+        await page.evaluate(() => window.closeWrappedModal?.());
+
+        // 5. Recargar página: sigue arrancando en Claro por preferencia guardada
+        await page.reload();
+        await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
+
+        expect(pageErrors).toEqual([]);
+    });
 });

@@ -2,6 +2,7 @@ export const VALID_START_TABS = new Set(['series', 'movies', 'explore', 'profile
 export const VALID_INACTIVITY_DAYS = new Set([7, 14, 30, 60]);
 export const VALID_PREV_EP_RULES = new Set(['ask', 'always', 'never']);
 export const VALID_NOTIFY_HOURS = new Set(['08:00', '10:00', '12:00', '15:00', '18:00', '20:00']);
+export const VALID_COLOR_MODES = new Set(['auto', 'light', 'dark']);
 export const VALID_GAMIF_THEMES = new Set(['default', 'oled', 'cinema', 'neon', 'emerald', 'terracotta', 'crimson', 'royal', 'solaris', 'platinum', 'imperial']);
 export const VALID_POSTER_STYLES = new Set([
     'default',
@@ -55,12 +56,27 @@ export const DEFAULT_PREFERENCES = {
     notifyMovieReleases: true,
     notifyHour: '10:00',
     gamificationEnabled: true,
+    colorMode: 'auto',
     gamificationTheme: 'default',
     posterStyle: 'default',
     celebrationEffects: true,
     episodeRatingsChartDisplay: 'collapsed',
     updatedAt: '',
 };
+
+export function resolveColorMode(colorMode = 'auto', prefersLight = null) {
+    const normalized = String(colorMode || '').trim().toLowerCase();
+    if (normalized === 'light' || normalized === 'dark') {
+        return normalized;
+    }
+    if (typeof prefersLight === 'boolean') {
+        return prefersLight ? 'light' : 'dark';
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+    return 'dark';
+}
 
 export function nowIso() {
     return new Date().toISOString();
@@ -268,6 +284,10 @@ export function normalizePreferences(raw = null) {
     const subs = Array.isArray(src.mySubscriptions)
         ? [...new Set(src.mySubscriptions.map(s => normalizeProviderName(String(s || '').replace(/\s*\(Con anuncios\)$/i, '').trim())).filter(Boolean))]
         : [];
+    const colorModeRaw = String(src.colorMode || '').trim().toLowerCase();
+    const colorMode = VALID_COLOR_MODES.has(colorModeRaw)
+        ? colorModeRaw
+        : DEFAULT_PREFERENCES.colorMode;
     const gamificationTheme = VALID_GAMIF_THEMES.has(src.gamificationTheme)
         ? src.gamificationTheme
         : DEFAULT_PREFERENCES.gamificationTheme;
@@ -298,6 +318,7 @@ export function normalizePreferences(raw = null) {
         notifyMovieReleases: src.notifyMovieReleases === undefined ? DEFAULT_PREFERENCES.notifyMovieReleases : Boolean(src.notifyMovieReleases),
         notifyHour,
         gamificationEnabled: src.gamificationEnabled === undefined ? DEFAULT_PREFERENCES.gamificationEnabled : Boolean(src.gamificationEnabled),
+        colorMode,
         gamificationTheme,
         posterStyle,
         celebrationEffects: src.celebrationEffects === undefined ? DEFAULT_PREFERENCES.celebrationEffects : Boolean(src.celebrationEffects),

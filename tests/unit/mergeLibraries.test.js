@@ -5,6 +5,11 @@ import {
     mergeMovieOrShow,
     mergePreferencesLww,
 } from '../../src/core/merge.js';
+import {
+    VALID_COLOR_MODES,
+    normalizePreferences,
+    resolveColorMode,
+} from '../../src/core/normalizers.js';
 
 describe('mergeMovieOrShow (LWW conflict resolution)', () => {
     it('keeps the item with newer updatedAt without losing episode progress', () => {
@@ -199,16 +204,18 @@ describe('mergeLibraries (Drive sync & data-loss prevention)', () => {
 });
 
 describe('mergePreferencesLww & mergeGamificationState', () => {
-    it('picks newer preferences via LWW and normalizes defaults', () => {
+    it('picks newer preferences via LWW and normalizes defaults including colorMode', () => {
         const localPrefs = {
             spoilerFree: false,
             providerCountry: 'ES',
+            colorMode: 'dark',
             updatedAt: '2026-05-01T09:00:00.000Z',
         };
         const remotePrefs = {
             spoilerFree: true,
             providerCountry: 'MX',
             episodeRatingsChartDisplay: 'expanded',
+            colorMode: 'light',
             updatedAt: '2026-05-02T09:00:00.000Z',
         };
 
@@ -216,6 +223,20 @@ describe('mergePreferencesLww & mergeGamificationState', () => {
         expect(merged.spoilerFree).toBe(true);
         expect(merged.providerCountry).toBe('MX');
         expect(merged.episodeRatingsChartDisplay).toBe('expanded');
+        expect(merged.colorMode).toBe('light');
+    });
+
+    it('normalizes and resolves colorMode preference across auto, light, and dark', () => {
+        expect([...VALID_COLOR_MODES]).toEqual(['auto', 'light', 'dark']);
+        expect(normalizePreferences().colorMode).toBe('auto');
+        expect(normalizePreferences({ colorMode: 'invalid' }).colorMode).toBe('auto');
+        expect(normalizePreferences({ colorMode: 'LIGHT' }).colorMode).toBe('light');
+        expect(normalizePreferences({ colorMode: 'dark' }).colorMode).toBe('dark');
+
+        expect(resolveColorMode('light', false)).toBe('light');
+        expect(resolveColorMode('dark', true)).toBe('dark');
+        expect(resolveColorMode('auto', true)).toBe('light');
+        expect(resolveColorMode('auto', false)).toBe('dark');
     });
 
     it('unions unlocked achievements keeping earliest date and max counters', () => {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" class="dark">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -8,6 +8,38 @@
     <meta property="og:title" content="SeenIt - Seguimiento de Series y Películas">
     <meta property="og:description" content="App gratuita y privada para seguimiento de series y películas en tu dispositivo o Google Drive. Catálogo de TMDB mediante proxy efímero sin base de datos central ni analíticas.">
     <meta name="theme-color" content="#070709">
+    <script>
+        (function () {
+            try {
+                var storedMode = localStorage.getItem('seenit_color_mode') || 'auto';
+                var prefersLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+                var resolved = (storedMode === 'light' || storedMode === 'dark') ? storedMode : (prefersLight ? 'light' : 'dark');
+                var root = document.documentElement;
+                root.setAttribute('data-color-mode', resolved);
+                root.classList.toggle('dark', resolved === 'dark');
+                root.classList.toggle('light', resolved === 'light');
+                root.style.colorScheme = resolved;
+                var themeId = localStorage.getItem('seenit_color_theme') || 'default';
+                if (themeId && themeId !== 'default') {
+                    root.setAttribute('data-theme', themeId);
+                }
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) {
+                    var lightMetas = {
+                        default: '#f4f6fb', oled: '#ffffff', cinema: '#faf7f2', neon: '#f1f8fd',
+                        emerald: '#f1fbf7', terracotta: '#fbf6f2', crimson: '#fdf3f6', royal: '#f6f3fe',
+                        solaris: '#fcf9ef', platinum: '#f3f6fa', imperial: '#faf6ee'
+                    };
+                    var darkMetas = {
+                        default: '#070709', oled: '#000000', cinema: '#0d0a08', neon: '#060912',
+                        emerald: '#050b09', terracotta: '#0f0805', crimson: '#0e0609', royal: '#080612',
+                        solaris: '#0b0905', platinum: '#06090e', imperial: '#09060b'
+                    };
+                    meta.setAttribute('content', resolved === 'light' ? (lightMetas[themeId] || '#f4f6fb') : (darkMetas[themeId] || '#070709'));
+                }
+            } catch (_) { /* ignore */ }
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -21,7 +53,7 @@
     <link rel="stylesheet" href="styles.css">
     <script src="i18n.js"></script>
 </head>
-<body class="bg-black text-white antialiased">
+<body class="antialiased">
 
     <div id="sw-update-banner" class="tvst-sw-banner hidden" role="status">
         <span data-i18n="sw.newVersion">Nueva versión disponible</span>
@@ -63,7 +95,7 @@
         </div>
     </div>
 
-    <div id="app" class="flex flex-col bg-black">
+    <div id="app" class="flex flex-col">
 
         <div class="tvst-app-shell">
 

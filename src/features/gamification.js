@@ -242,28 +242,28 @@ export const ACHIEVEMENTS_CATALOG = [
 ];
 
 export const GAMIFICATION_THEMES = [
-    { id: 'default', label: 'Obsidiana', swatch: '#facc15', bgSwatch: '#070709', metaColor: '#070709', unlockLabel: 'Incluido', isUnlocked: () => true },
-    { id: 'oled', label: 'OLED Puro', swatch: '#facc15', bgSwatch: '#000000', metaColor: '#000000', unlockLabel: 'Nivel 10', isUnlocked: summary => summary.level >= 10 },
-    { id: 'cinema', label: 'Cine Clásico', swatch: '#e5b869', bgSwatch: '#0d0a08', metaColor: '#0d0a08', unlockLabel: 'Nivel 20', isUnlocked: summary => summary.level >= 20 },
-    { id: 'neon', label: 'Medianoche Neón', swatch: '#38bdf8', bgSwatch: '#060912', metaColor: '#060912', unlockLabel: 'Nivel 30', isUnlocked: summary => summary.level >= 30 },
-    { id: 'emerald', label: 'Bosque Esmeralda', swatch: '#34d399', bgSwatch: '#050b09', metaColor: '#050b09', unlockLabel: 'Nivel 40', isUnlocked: summary => summary.level >= 40 },
-    { id: 'terracotta', label: 'Ámbar Terracota', swatch: '#fb923c', bgSwatch: '#0f0805', metaColor: '#0f0805', unlockLabel: 'Nivel 50', isUnlocked: summary => summary.level >= 50 },
-    { id: 'crimson', label: 'Terciopelo Carmesí', swatch: '#fb7185', bgSwatch: '#0e0609', metaColor: '#0e0609', unlockLabel: 'Nivel 60', isUnlocked: summary => summary.level >= 60 },
-    { id: 'royal', label: 'Púrpura Imperial', swatch: '#a78bfa', bgSwatch: '#080612', metaColor: '#080612', unlockLabel: 'Nivel 70', isUnlocked: summary => summary.level >= 70 },
-    { id: 'solaris', label: 'Oro de Festival', swatch: '#fbbf24', bgSwatch: '#0b0905', metaColor: '#0b0905', unlockLabel: 'Nivel 80', isUnlocked: summary => summary.level >= 80 },
-    { id: 'platinum', label: 'Platino Glacial', swatch: '#bae6fd', bgSwatch: '#06090e', metaColor: '#06090e', unlockLabel: 'Nivel 90', isUnlocked: summary => summary.level >= 90 },
-    { id: 'imperial', label: 'Champán Real', swatch: '#f5c478', bgSwatch: '#09060b', metaColor: '#09060b', unlockLabel: 'Nivel 100', isUnlocked: summary => summary.level >= 100 },
+    { id: 'default', label: 'Obsidiana', lightLabel: 'Zafiro Día', swatch: '#facc15', bgSwatch: '#070709', metaColor: '#070709', lightSwatch: '#2563eb', lightBgSwatch: '#f4f6fb', lightMetaColor: '#f4f6fb', unlockLabel: 'Incluido', isUnlocked: () => true },
+    { id: 'oled', label: 'OLED Puro', lightLabel: 'Blanco Puro', swatch: '#facc15', bgSwatch: '#000000', metaColor: '#000000', lightSwatch: '#1d4ed8', lightBgSwatch: '#ffffff', lightMetaColor: '#ffffff', unlockLabel: 'Nivel 10', isUnlocked: summary => summary.level >= 10 },
+    { id: 'cinema', label: 'Cine Clásico', swatch: '#e5b869', bgSwatch: '#0d0a08', metaColor: '#0d0a08', lightSwatch: '#b45309', lightBgSwatch: '#faf7f2', lightMetaColor: '#faf7f2', unlockLabel: 'Nivel 20', isUnlocked: summary => summary.level >= 20 },
+    { id: 'neon', label: 'Medianoche Neón', lightLabel: 'Cian Día', swatch: '#38bdf8', bgSwatch: '#060912', metaColor: '#060912', lightSwatch: '#0284c7', lightBgSwatch: '#f1f8fd', lightMetaColor: '#f1f8fd', unlockLabel: 'Nivel 30', isUnlocked: summary => summary.level >= 30 },
+    { id: 'emerald', label: 'Bosque Esmeralda', swatch: '#34d399', bgSwatch: '#050b09', metaColor: '#050b09', lightSwatch: '#059669', lightBgSwatch: '#f1fbf7', lightMetaColor: '#f1fbf7', unlockLabel: 'Nivel 40', isUnlocked: summary => summary.level >= 40 },
+    { id: 'terracotta', label: 'Ámbar Terracota', swatch: '#fb923c', bgSwatch: '#0f0805', metaColor: '#0f0805', lightSwatch: '#c2410c', lightBgSwatch: '#fbf6f2', lightMetaColor: '#fbf6f2', unlockLabel: 'Nivel 50', isUnlocked: summary => summary.level >= 50 },
+    { id: 'crimson', label: 'Terciopelo Carmesí', swatch: '#fb7185', bgSwatch: '#0e0609', metaColor: '#0e0609', lightSwatch: '#be123c', lightBgSwatch: '#fdf3f6', lightMetaColor: '#fdf3f6', unlockLabel: 'Nivel 60', isUnlocked: summary => summary.level >= 60 },
+    { id: 'royal', label: 'Púrpura Imperial', swatch: '#a78bfa', bgSwatch: '#080612', metaColor: '#080612', lightSwatch: '#6d28d9', lightBgSwatch: '#f6f3fe', lightMetaColor: '#f6f3fe', unlockLabel: 'Nivel 70', isUnlocked: summary => summary.level >= 70 },
+    { id: 'solaris', label: 'Oro de Festival', swatch: '#fbbf24', bgSwatch: '#0b0905', metaColor: '#0b0905', lightSwatch: '#b45309', lightBgSwatch: '#fcf9ef', lightMetaColor: '#fcf9ef', unlockLabel: 'Nivel 80', isUnlocked: summary => summary.level >= 80 },
+    { id: 'platinum', label: 'Platino Glacial', swatch: '#bae6fd', bgSwatch: '#06090e', metaColor: '#06090e', lightSwatch: '#334155', lightBgSwatch: '#f3f6fa', lightMetaColor: '#f3f6fa', unlockLabel: 'Nivel 90', isUnlocked: summary => summary.level >= 90 },
+    { id: 'imperial', label: 'Champán Real', swatch: '#f5c478', bgSwatch: '#09060b', metaColor: '#09060b', lightSwatch: '#92400e', lightBgSwatch: '#faf6ee', lightMetaColor: '#faf6ee', unlockLabel: 'Nivel 100', isUnlocked: summary => summary.level >= 100 },
 ];
 
 export const GAMIFICATION_POSTER_STYLES = [
-    { id: 'default', label: 'Estándar', swatch: '#71717a', unlockLabel: 'Incluido', isUnlocked: () => true },
-    { id: 'glass', label: 'Cristal pulido', swatch: '#e2e8f0', unlockLabel: 'Nivel 10', isUnlocked: summary => summary.level >= 10 },
-    { id: 'cinema_glow', label: 'Brillo de Cartelera', swatch: '#38bdf8', unlockLabel: 'Nivel 20', isUnlocked: summary => summary.level >= 20 },
-    { id: 'matte_film', label: 'Mate 35mm', swatch: '#e5b869', unlockLabel: 'Nivel 30', isUnlocked: summary => summary.level >= 30 },
-    { id: 'collector', label: 'Edición Coleccionista', swatch: '#facc15', unlockLabel: 'Nivel 45', isUnlocked: summary => summary.level >= 45 },
-    { id: 'holo_foil', label: 'Borde Prismático', swatch: '#a78bfa', unlockLabel: 'Nivel 60', isUnlocked: summary => summary.level >= 60 },
-    { id: 'legend', label: 'Cartel de Gala', swatch: '#fb7185', unlockLabel: 'Nivel 80', isUnlocked: summary => summary.level >= 80 },
-    { id: 'archive_gold', label: 'Edición de Archivo', swatch: '#f5c478', unlockLabel: 'Nivel 100', isUnlocked: summary => summary.level >= 100 },
+    { id: 'default', label: 'Estándar', swatch: '#71717a', lightSwatch: '#64748b', unlockLabel: 'Incluido', isUnlocked: () => true },
+    { id: 'glass', label: 'Cristal pulido', swatch: '#e2e8f0', lightSwatch: '#94a3b8', unlockLabel: 'Nivel 10', isUnlocked: summary => summary.level >= 10 },
+    { id: 'cinema_glow', label: 'Brillo de Cartelera', swatch: '#38bdf8', lightSwatch: '#2563eb', unlockLabel: 'Nivel 20', isUnlocked: summary => summary.level >= 20 },
+    { id: 'matte_film', label: 'Mate 35mm', swatch: '#e5b869', lightSwatch: '#b45309', unlockLabel: 'Nivel 30', isUnlocked: summary => summary.level >= 30 },
+    { id: 'collector', label: 'Edición Coleccionista', swatch: '#facc15', lightSwatch: '#d97706', unlockLabel: 'Nivel 45', isUnlocked: summary => summary.level >= 45 },
+    { id: 'holo_foil', label: 'Borde Prismático', swatch: '#a78bfa', lightSwatch: '#7c3aed', unlockLabel: 'Nivel 60', isUnlocked: summary => summary.level >= 60 },
+    { id: 'legend', label: 'Cartel de Gala', swatch: '#fb7185', lightSwatch: '#be123c', unlockLabel: 'Nivel 80', isUnlocked: summary => summary.level >= 80 },
+    { id: 'archive_gold', label: 'Edición de Archivo', swatch: '#f5c478', lightSwatch: '#92400e', unlockLabel: 'Nivel 100', isUnlocked: summary => summary.level >= 100 },
 ];
 
 const WRAPPED_STYLE_UNLOCKS = [
@@ -1135,10 +1135,18 @@ export function applySelectorSkinClass() {
 }
 
 export function applyGamificationAppearance() {
+    const rt = getAppRuntime();
     const summary = computeGamificationSummary();
     const themeId = getEffectiveGamificationTheme(summary);
     const posterStyleId = getEffectivePosterStyle(summary);
+    const colorModePref = rt.getColorModePreference?.() || rt.getPreferences?.().colorMode || 'auto';
+    const resolvedColorMode = rt.getResolvedColorMode?.() || 'dark';
     const root = document.documentElement;
+
+    root.setAttribute('data-color-mode', resolvedColorMode);
+    root.classList.toggle('dark', resolvedColorMode === 'dark');
+    root.classList.toggle('light', resolvedColorMode === 'light');
+    root.style.colorScheme = resolvedColorMode;
 
     if (themeId === 'default') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeId);
@@ -1150,9 +1158,13 @@ export function applyGamificationAppearance() {
 
     const themeObj = GAMIFICATION_THEMES.find(t => t.id === themeId) || GAMIFICATION_THEMES[0];
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme && themeObj?.metaColor) {
-        metaTheme.setAttribute('content', themeObj.metaColor);
+    if (metaTheme) {
+        const nextMeta = resolvedColorMode === 'light'
+            ? (themeObj?.lightMetaColor || '#f4f6fb')
+            : (themeObj?.metaColor || '#070709');
+        metaTheme.setAttribute('content', nextMeta);
     }
+    rt.persistColorAppearanceCache?.(colorModePref, themeId);
     applySelectorSkinClass();
 }
 
@@ -1296,7 +1308,9 @@ export function selectGamificationTheme(themeId) {
         return;
     }
     rt.updatePreference?.('gamificationTheme', themeObj.id);
-    rt.showToast?.(`Tema aplicado: ${themeObj.label}`, 'success');
+    const isLight = rt.getResolvedColorMode?.() === 'light';
+    const displayLabel = isLight && themeObj.lightLabel ? themeObj.lightLabel : themeObj.label;
+    rt.showToast?.(`Tema aplicado: ${displayLabel}`, 'success');
 }
 
 export function selectPosterStyle(styleId) {
@@ -1343,8 +1357,13 @@ export function toggleRewardsExpanded() {
     if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'achievements') {
         renderProfileAchievements();
     }
-    if (AppState.currentTab === 'profile' && AppState.currentProfileTab === 'settings') {
-        rt.renderSettings?.();
+    if (AppState.currentTab === 'settings') {
+        const el = typeof document !== 'undefined' ? document.getElementById('settings-gamif-rewards-root') : null;
+        if (el) {
+            el.innerHTML = renderSettingsGamificationRewardsRows();
+        } else {
+            rt.renderSettings?.();
+        }
     }
 }
 
@@ -1516,7 +1535,9 @@ function getPreviewRewardsSlice(items, activeId, limit, expanded) {
 }
 
 function renderRewardSwatchesHtml(summary, unlockedMap, options = {}) {
-    const { AppState, escapeHtml } = getAppRuntime();
+    const rt = getAppRuntime();
+    const { AppState, escapeHtml } = rt;
+    const isLight = rt.getResolvedColorMode?.() === 'light';
     const activeTheme = getEffectiveGamificationTheme(summary);
     const activePoster = getEffectivePosterStyle(summary);
     const expanded = Boolean(options.expanded ?? AppState.rewardsExpanded);
@@ -1528,14 +1549,17 @@ function renderRewardSwatchesHtml(summary, unlockedMap, options = {}) {
     const themeCards = themeSlice.visible.map((t) => {
         const unlocked = t.isUnlocked(summary, unlockedMap);
         const active = activeTheme === t.id;
+        const bgSwatch = isLight ? (t.lightBgSwatch || '#f4f6fb') : t.bgSwatch;
+        const accentSwatch = isLight ? (t.lightSwatch || t.swatch) : t.swatch;
+        const displayLabel = isLight && t.lightLabel ? t.lightLabel : t.label;
         return `
             <button type="button"
                 class="tvst-reward-tile${active ? ' is-active' : ''}${!unlocked ? ' is-locked' : ''}"
                 onclick="selectGamificationTheme('${t.id}')"
                 aria-pressed="${active ? 'true' : 'false'}">
-                <span class="tvst-reward-swatch" style="--swatch-bg:${t.bgSwatch}; --swatch-accent:${t.swatch}"></span>
+                <span class="tvst-reward-swatch" style="--swatch-bg:${bgSwatch}; --swatch-accent:${accentSwatch}"></span>
                 <span class="tvst-reward-copy">
-                    <span class="tvst-reward-name">${escapeHtml(t.label)}</span>
+                    <span class="tvst-reward-name">${escapeHtml(displayLabel)}</span>
                     <span class="tvst-reward-meta">${unlocked ? (active ? 'Activo' : 'Disponible') : escapeHtml(t.unlockLabel)}</span>
                 </span>
             </button>
@@ -1545,12 +1569,13 @@ function renderRewardSwatchesHtml(summary, unlockedMap, options = {}) {
     const posterCards = posterSlice.visible.map((p) => {
         const unlocked = p.isUnlocked(summary, unlockedMap);
         const active = activePoster === p.id;
+        const posterSwatch = isLight ? (p.lightSwatch || p.swatch) : p.swatch;
         return `
             <button type="button"
                 class="tvst-reward-tile${active ? ' is-active' : ''}${!unlocked ? ' is-locked' : ''}"
                 onclick="selectPosterStyle('${p.id}')"
                 aria-pressed="${active ? 'true' : 'false'}">
-                <span class="tvst-reward-swatch is-poster-preview" style="--swatch-accent:${p.swatch}"></span>
+                <span class="tvst-reward-swatch is-poster-preview" style="--swatch-accent:${posterSwatch}"></span>
                 <span class="tvst-reward-copy">
                     <span class="tvst-reward-name">${escapeHtml(p.label)}</span>
                     <span class="tvst-reward-meta">${unlocked ? (active ? 'Activo' : 'Disponible') : escapeHtml(p.unlockLabel)}</span>
