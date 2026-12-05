@@ -26,6 +26,8 @@ import {
     extractProviderTypes,
     itemNeedsWatchProvidersRefresh,
     getStreamingProviderNames,
+    collectGroupedProviders,
+    matchesGroupedPlatform,
     resolvePosterProviderBadge,
     normalizePreferences,
     normalizeDeletedIds,
@@ -131,10 +133,11 @@ const AppState = {
     lastSearchResults: [],
     exploreTrendingTab: 'tv',
     trendingCache: { tv: [], movie: [] },
-    exploreFilters: { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' },
+    exploreFilters: { platform: '', platformKey: '', subsOnly: false, genre: '', genreKey: '', year: '', minRating: '', sort: 'popularity' },
     exploreFiltersOpen: false,
-    exploreGenresCache: { tv: null, movie: null },
-    exploreProvidersCache: { tv: null, movie: null },
+    exploreGenresCache: {},
+    exploreProvidersCache: {},
+    exploreProviderIdsByOption: {},
     selectedItem: null,
     selectedEpisode: null,
     selectedPerson: null,
@@ -193,6 +196,7 @@ const COMPLETED_REOPEN_THROTTLE_MS = 20 * 60 * 1000;
 const SAVE_LOCAL_DEBOUNCE_MS = 400;
 const CONTINUE_BOOST_DAYS = 14;
 const DRIVE_USER_STORAGE_KEY = 'seenit_drive_user';
+const DRIVE_CONNECTED_STORAGE_KEY = 'seenit_drive_connected';
 const LEGACY_DATA_KEY = 'seenit_data';
 const PENDING_SYNC_STORAGE_PREFIX = 'seenit_pending_drive_sync';
 const INITIAL_URL_HASH = typeof window !== 'undefined' ? String(window.location.hash || '') : '';
@@ -207,6 +211,9 @@ let moviesPendingSearchDebounceTimer = null;
 let isApplyingHashRoute = false;
 let activeToastActionCallback = null;
 let activeWatchedEpisodeResolve = null;
+let forceAccountPickerOnNextConnect = false;
+let exploreRenderGen = 0;
+let profileProviderHydrationGen = 0;
 const failedProviderFetchKeys = new Set();
 const attemptedMovieFilterMetaIds = new Set();
 const attemptedMovieReleaseSyncKeys = new Set();
@@ -319,8 +326,64 @@ function getConfigSetupError() {
     return `Falta configuración (${parts.join(' + ')}). Configura las variables de entorno (TMDB_API_KEY / GOOGLE_CLIENT_ID) o config.js.`;
 }
 
+function isPersistedDriveConnected() {
+    try {
+        return localStorage.getItem(DRIVE_CONNECTED_STORAGE_KEY) === '1';
+    } catch (_) {
+        return false;
+    }
+}
+
+function setPersistedDriveConnected(connected) {
+    try {
+        if (connected) {
+            localStorage.setItem(DRIVE_CONNECTED_STORAGE_KEY, '1');
+        } else {
+            localStorage.removeItem(DRIVE_CONNECTED_STORAGE_KEY);
+        }
+    } catch (_) { /* ignore */ }
+}
+
+function hasFreshPersistedDriveToken() {
+    try {
+        const raw = localStorage.getItem('seenit_drive_token');
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return Boolean(parsed?.accessToken && Number(parsed?.expiresAt) > (Date.now() + 60_000));
+    } catch (_) {
+        return false;
+    }
+}
+
+function scheduleBootIdleTasks() {
+    const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 800));
+    idle(() => {
+        prefetchTimelineSeasons()
+            .then(() => scheduleNotifSyncToSw({ checkNow: true }))
+            .catch(() => {});
+        scheduleCollectibleMetaHydration();
+        prefetchIdleModules();
+    });
+}
+
+async function enterAppWithCachedDriveSession() {
+    AppState.driveLoadOk = false;
+    AppState.driveReady = true;
+    updateDriveStatus(false);
+    setDriveGateStatus('');
+    setDriveGateVisible(false);
+    updateSyncStatusBanner();
+
+    await openInitialRouteAfterBoot();
+    applyGamificationAppearance();
+    scheduleSyncMobileChromeHeights();
+    initPwaNotificationLifecycle();
+    handlePendingNotificationOpenFromUrl();
+    scheduleBootIdleTasks();
+}
+
 /**
- * Inicializa la aplicación (Drive-first)
+ * Inicializa la aplicación (Drive-first con bypass automático si hay conexión guardada)
  */
 async function initApp() {
     if (appInitialized) {
@@ -341,8 +404,6 @@ async function initApp() {
     setupEventListeners();
     bindSyncFlushListeners();
     updateSyncStatusBanner();
-    setDriveGateVisible(true);
-    setDriveGateStatus('Preparando…');
 
     const configError = getConfigSetupError();
     if (configError) {
@@ -354,14 +415,30 @@ async function initApp() {
         return;
     }
 
+    const persistedConnected = isPersistedDriveConnected() && Boolean(storedUser?.id);
+    const hasFreshToken = hasFreshPersistedDriveToken();
+    const shouldAutoBypassGate = persistedConnected || hasFreshToken;
+
+    if (shouldAutoBypassGate) {
+        setDriveGateStatus('');
+        setDriveGateVisible(false);
+    } else {
+        setDriveGateVisible(true);
+        setDriveGateStatus('Preparando…');
+    }
+
     try {
         await initDriveService();
         console.log('[App] Drive service inicializado');
         setDriveGateStatus('');
 
         if (isAuthenticated()) {
-            setDriveGateStatus('Cargando tu biblioteca…');
+            if (!shouldAutoBypassGate) {
+                setDriveGateStatus('Cargando tu biblioteca…');
+            }
             await enterAppAfterDrive();
+        } else if (persistedConnected) {
+            await enterAppWithCachedDriveSession();
         } else {
             updateDriveStatus(false);
             setDriveGateStatus('');
@@ -369,6 +446,11 @@ async function initApp() {
         }
     } catch (error) {
         console.warn('[App] No se pudo inicializar Drive service:', error);
+        if (persistedConnected) {
+            await enterAppWithCachedDriveSession();
+            console.log('[App] Aplicación inicializada en modo local con sesión Drive en caché');
+            return;
+        }
         updateDriveStatus(false);
         setDriveGateStatus('');
         const msg = typeof formatDriveError === 'function'
@@ -468,6 +550,8 @@ async function enterAppAfterDrive() {
         flushSaveLocalData();
         saveLocalDataImmediate();
         AppState.driveLoadOk = true;
+        setPersistedDriveConnected(true);
+        forceAccountPickerOnNextConnect = false;
         updateDriveStatus(true);
         AppState.driveReady = true;
         if (result === 'local-upload' || result === 'merged' || wasPendingBeforeBoot) {
@@ -486,6 +570,10 @@ async function enterAppAfterDrive() {
         console.warn('[App] Error cargando Drive al entrar:', error);
         applyLibrary(snapshotForMerge);
         saveLocalDataImmediate();
+        if (userId) {
+            setPersistedDriveConnected(true);
+            forceAccountPickerOnNextConnect = false;
+        }
         AppState.driveLoadOk = false;
         AppState.driveReady = true;
         updateDriveStatus(false);
@@ -500,14 +588,7 @@ async function enterAppAfterDrive() {
     scheduleSyncMobileChromeHeights();
     initPwaNotificationLifecycle();
     handlePendingNotificationOpenFromUrl();
-    const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 800));
-    idle(() => {
-        prefetchTimelineSeasons()
-            .then(() => scheduleNotifSyncToSw({ checkNow: true }))
-            .catch(() => {});
-        scheduleCollectibleMetaHydration();
-        prefetchIdleModules();
-    });
+    scheduleBootIdleTasks();
 }
 
 function continueWithoutDrive() {
@@ -546,6 +627,10 @@ async function connectDriveFromGate() {
         return;
     }
 
+    const authOptions = forceAccountPickerOnNextConnect
+        ? { prompt: 'select_account', force: true }
+        : {};
+
     try {
         if (typeof hasGoogleConfig === 'function' && !hasGoogleConfig()) {
             throw new Error('CONFIG_MISSING');
@@ -553,7 +638,7 @@ async function connectDriveFromGate() {
         // Si GIS ya está listo, llamar authenticate() sin await previo para mantener
         // el gesto de usuario (user activation) y evitar bloqueo de popups en iframe.
         if (typeof isDriveServiceReady === 'function' && isDriveServiceReady()) {
-            await authenticate();
+            await authenticate(authOptions);
         } else {
             try {
                 await initDriveService();
@@ -569,8 +654,10 @@ async function connectDriveFromGate() {
                     ? `No se pudo inicializar Google: ${initMsg}`
                     : 'No se pudo inicializar Google. Revisa la conexión e inténtalo de nuevo.');
             }
-            await authenticate();
+            await authenticate(authOptions);
         }
+        setPersistedDriveConnected(true);
+        forceAccountPickerOnNextConnect = false;
         setDriveGateStatus('Conectado. Cargando tu biblioteca…');
         await enterAppAfterDrive();
         showToast('Conectado a Google Drive', 'success');
@@ -1636,6 +1723,8 @@ async function reconnectDriveFromBanner() {
             await initDriveService();
             await authenticate();
         }
+        setPersistedDriveConnected(true);
+        forceAccountPickerOnNextConnect = false;
         updateDriveStatus(true);
         await loadFromDrive({ silent: true });
         if (AppState.pendingDriveSync) {
@@ -5150,7 +5239,19 @@ function resetProfileFilters(kind) {
         AppState.profileSeriesPlatform = 'all';
     }
     syncProfileSearchClearButton(kind);
-    paintProfileLibrary({ onlyLibrary: true });
+    paintProfileLibrary({ onlyLibrary: true, targetKind: kind });
+}
+
+function onProfileLibraryFilterChange(kind) {
+    const isMovies = kind === 'movies';
+    if (isMovies) {
+        AppState.profileMoviesFilter = document.getElementById('profile-movies-filter')?.value || 'all';
+        AppState.profileMoviesSort = document.getElementById('profile-movies-sort')?.value || 'name';
+    } else {
+        AppState.profileSeriesFilter = document.getElementById('profile-series-filter')?.value || 'all';
+        AppState.profileSeriesSort = document.getElementById('profile-series-sort')?.value || 'name';
+    }
+    paintProfileLibrary({ onlyLibrary: true, targetKind: kind });
 }
 
 async function renderProfileView() {
@@ -7102,48 +7203,10 @@ function paintProfileLibrary(options = {}) {
         moviesSortEl.value = validMoviesSorts.includes(AppState.profileMoviesSort) ? AppState.profileMoviesSort : 'name';
     }
 
+    const targetKind = options.targetKind === 'movies' || options.targetKind === 'series'
+        ? options.targetKind
+        : null;
     const collapsedLimit = window.matchMedia('(min-width: 768px)').matches ? 5 : 3;
-
-    const hasSeriesFilter = Boolean(AppState.profileSeriesSearch.trim())
-        || AppState.profileSeriesFilter !== 'all'
-        || AppState.profileSeriesPlatform !== 'all';
-    const hasMoviesFilter = Boolean(AppState.profileMoviesSearch.trim())
-        || AppState.profileMoviesFilter !== 'all'
-        || AppState.profileMoviesPlatform !== 'all';
-
-    const filteredSeries = sortProfileLibraryItems(
-        AppState.shows
-            .filter(show => filterProfileSeries(show))
-            .filter(show => matchesProfileSearch(show, AppState.profileSeriesSearch))
-            .filter(show => matchesProfilePlatform(show, AppState.profileSeriesPlatform)),
-        AppState.profileSeriesSort,
-        'tv',
-    );
-    const filteredMovies = sortProfileLibraryItems(
-        AppState.movies
-            .filter(movie => filterProfileMovies(movie))
-            .filter(movie => matchesProfileSearch(movie, AppState.profileMoviesSearch))
-            .filter(movie => matchesProfilePlatform(movie, AppState.profileMoviesPlatform)),
-        AppState.profileMoviesSort,
-        'movie',
-    );
-
-    const seriesExpanded = Boolean(AppState.profileExpanded.series) || hasSeriesFilter;
-    const moviesExpanded = Boolean(AppState.profileExpanded.movies) || hasMoviesFilter;
-
-    seriesContainer.className = `tvst-profile-rail${seriesExpanded ? ' is-expanded' : ''}`;
-    moviesContainer.className = `tvst-profile-rail${moviesExpanded ? ' is-expanded' : ''}`;
-
-    const seriesMoreBtn = document.getElementById('profile-series-more');
-    const moviesMoreBtn = document.getElementById('profile-movies-more');
-    if (seriesMoreBtn) {
-        seriesMoreBtn.classList.toggle('hidden', hasSeriesFilter || filteredSeries.length <= collapsedLimit);
-        seriesMoreBtn.textContent = AppState.profileExpanded.series ? 'Mostrar menos' : 'Mostrar más';
-    }
-    if (moviesMoreBtn) {
-        moviesMoreBtn.classList.toggle('hidden', hasMoviesFilter || filteredMovies.length <= collapsedLimit);
-        moviesMoreBtn.textContent = AppState.profileExpanded.movies ? 'Mostrar menos' : 'Mostrar más';
-    }
 
     const updateMeta = (elId, filteredCount, totalCount, kind, hasFilter) => {
         const metaEl = document.getElementById(elId);
@@ -7163,36 +7226,88 @@ function paintProfileLibrary(options = {}) {
         `;
     };
 
-    updateMeta('profile-series-meta', filteredSeries.length, AppState.shows.length, 'series', hasSeriesFilter);
-    updateMeta('profile-movies-meta', filteredMovies.length, AppState.movies.length, 'movies', hasMoviesFilter);
+    if (targetKind !== 'movies') {
+        const hasSeriesFilter = Boolean(AppState.profileSeriesSearch.trim())
+            || AppState.profileSeriesFilter !== 'all'
+            || AppState.profileSeriesPlatform !== 'all';
 
-    renderIncrementalGrid({
-        key: 'profile-series',
-        container: seriesContainer,
-        items: filteredSeries,
-        horizontal: !seriesExpanded,
-        emptyHtml: getProfileCardsEmptyHtml('tv', {
-            filtered: hasSeriesFilter,
-            hasLibraryItems: AppState.shows.length > 0,
-        }),
-        renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'tv'),
-    });
-    renderIncrementalGrid({
-        key: 'profile-movies',
-        container: moviesContainer,
-        items: filteredMovies,
-        horizontal: !moviesExpanded,
-        emptyHtml: getProfileCardsEmptyHtml('movie', {
-            filtered: hasMoviesFilter,
-            hasLibraryItems: AppState.movies.length > 0,
-        }),
-        renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'movie'),
-    });
+        const filteredSeries = sortProfileLibraryItems(
+            AppState.shows
+                .filter(show => filterProfileSeries(show))
+                .filter(show => matchesProfileSearch(show, AppState.profileSeriesSearch))
+                .filter(show => matchesProfilePlatform(show, AppState.profileSeriesPlatform)),
+            AppState.profileSeriesSort,
+            'tv',
+        );
 
-    if (AppState.currentProfileTab === 'movies') {
-        void hydrateLibraryItemsProviderBadges('movie', filteredMovies.slice(0, 20), { limit: 20 });
-    } else if (AppState.currentProfileTab !== 'picker' && AppState.currentProfileTab !== 'achievements') {
-        void hydrateLibraryItemsProviderBadges('tv', filteredSeries.slice(0, 20), { limit: 20 });
+        const seriesExpanded = Boolean(AppState.profileExpanded.series) || hasSeriesFilter;
+        seriesContainer.className = `tvst-profile-rail${seriesExpanded ? ' is-expanded' : ''}`;
+
+        const seriesMoreBtn = document.getElementById('profile-series-more');
+        if (seriesMoreBtn) {
+            seriesMoreBtn.classList.toggle('hidden', hasSeriesFilter || filteredSeries.length <= collapsedLimit);
+            seriesMoreBtn.textContent = AppState.profileExpanded.series ? 'Mostrar menos' : 'Mostrar más';
+        }
+
+        updateMeta('profile-series-meta', filteredSeries.length, AppState.shows.length, 'series', hasSeriesFilter);
+
+        renderIncrementalGrid({
+            key: 'profile-series',
+            container: seriesContainer,
+            items: filteredSeries,
+            horizontal: !seriesExpanded,
+            emptyHtml: getProfileCardsEmptyHtml('tv', {
+                filtered: hasSeriesFilter,
+                hasLibraryItems: AppState.shows.length > 0,
+            }),
+            renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'tv'),
+        });
+
+        if (AppState.currentProfileTab !== 'movies' && AppState.currentProfileTab !== 'picker' && AppState.currentProfileTab !== 'achievements') {
+            void hydrateLibraryItemsProviderBadges('tv', filteredSeries.slice(0, 20), { limit: 20 });
+        }
+    }
+
+    if (targetKind !== 'series') {
+        const hasMoviesFilter = Boolean(AppState.profileMoviesSearch.trim())
+            || AppState.profileMoviesFilter !== 'all'
+            || AppState.profileMoviesPlatform !== 'all';
+
+        const filteredMovies = sortProfileLibraryItems(
+            AppState.movies
+                .filter(movie => filterProfileMovies(movie))
+                .filter(movie => matchesProfileSearch(movie, AppState.profileMoviesSearch))
+                .filter(movie => matchesProfilePlatform(movie, AppState.profileMoviesPlatform)),
+            AppState.profileMoviesSort,
+            'movie',
+        );
+
+        const moviesExpanded = Boolean(AppState.profileExpanded.movies) || hasMoviesFilter;
+        moviesContainer.className = `tvst-profile-rail${moviesExpanded ? ' is-expanded' : ''}`;
+
+        const moviesMoreBtn = document.getElementById('profile-movies-more');
+        if (moviesMoreBtn) {
+            moviesMoreBtn.classList.toggle('hidden', hasMoviesFilter || filteredMovies.length <= collapsedLimit);
+            moviesMoreBtn.textContent = AppState.profileExpanded.movies ? 'Mostrar menos' : 'Mostrar más';
+        }
+
+        updateMeta('profile-movies-meta', filteredMovies.length, AppState.movies.length, 'movies', hasMoviesFilter);
+
+        renderIncrementalGrid({
+            key: 'profile-movies',
+            container: moviesContainer,
+            items: filteredMovies,
+            horizontal: !moviesExpanded,
+            emptyHtml: getProfileCardsEmptyHtml('movie', {
+                filtered: hasMoviesFilter,
+                hasLibraryItems: AppState.movies.length > 0,
+            }),
+            renderBatchHtml: (batch) => renderProfileCardsMarkup(batch, 'movie'),
+        });
+
+        if (AppState.currentProfileTab === 'movies') {
+            void hydrateLibraryItemsProviderBadges('movie', filteredMovies.slice(0, 20), { limit: 20 });
+        }
     }
 
     if (!options.onlyLibrary) {
@@ -7282,38 +7397,44 @@ function matchesProfileSearch(item, query) {
 }
 
 function matchesProfilePlatform(item, platform) {
-    if (!platform || platform === 'all') return true;
-    const names = getMovieProviderNames(item);
-    if (platform === PROVIDER_OTHER) {
-        return names.some(name => !isFeaturedProvider(name));
-    }
-    return names.includes(platform);
+    return matchesGroupedPlatform(item, platform);
 }
 
 function collectUniqueProviders(items) {
-    const present = new Set();
-    let hasOtros = false;
-    for (const item of items || []) {
-        for (const name of getMovieProviderNames(item)) {
-            if (isFeaturedProvider(name)) present.add(name);
-            else hasOtros = true;
-        }
-    }
-    const list = FEATURED_PROVIDERS.filter(name => present.has(name));
-    if (hasOtros) list.push(PROVIDER_OTHER);
-    return list;
+    return collectGroupedProviders(items).options;
 }
 
-function populatePlatformSelect(selectId, items, selected) {
+function renderGroupedPlatformSelectOptions(grouped) {
+    const { featured, hasOther } = grouped;
+    const parts = ['<option value="all">Todas las plataformas</option>'];
+    if (featured.length) {
+        parts.push(
+            `<optgroup label="Principales">${featured.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')}</optgroup>`,
+        );
+    }
+    if (hasOther) {
+        parts.push(`<option value="${escapeHtml(PROVIDER_OTHER)}">${escapeHtml(PROVIDER_OTHER)}</option>`);
+    }
+    return parts.join('');
+}
+
+function populatePlatformSelect(selectId, groupedOrItems, selected) {
     const el = document.getElementById(selectId);
     if (!el) return;
-    const providers = collectUniqueProviders(items);
+    const grouped = Array.isArray(groupedOrItems)
+        ? collectGroupedProviders(groupedOrItems)
+        : groupedOrItems;
+    const providers = grouped?.options || [];
     const current = selected || 'all';
-    el.innerHTML = [
-        '<option value="all">Todas las plataformas</option>',
-        ...providers.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`),
-    ].join('');
-    el.value = providers.includes(current) || current === 'all' ? current : 'all';
+    const nextHtml = renderGroupedPlatformSelectOptions(grouped || { featured: [], hasOther: false });
+    if (el.dataset.seenitOptionsHtml !== nextHtml) {
+        el.innerHTML = nextHtml;
+        el.dataset.seenitOptionsHtml = nextHtml;
+    }
+    const resolved = providers.includes(current) || current === 'all' ? current : 'all';
+    if (el.value !== resolved) {
+        el.value = resolved;
+    }
 }
 
 function populatePlatformFilters() {
@@ -7326,8 +7447,10 @@ function populatePlatformFilters() {
         const n = normalizeProviderName(AppState.profileMoviesPlatform);
         AppState.profileMoviesPlatform = isFeaturedProvider(n) ? n : PROVIDER_OTHER;
     }
-    populatePlatformSelect('profile-series-platform', AppState.shows, AppState.profileSeriesPlatform);
-    populatePlatformSelect('profile-movies-platform', AppState.movies, AppState.profileMoviesPlatform);
+    // Lista unificada entre Series y Películas para que ambos selectores ofrezcan las mismas plataformas agrupadas
+    const unifiedGrouped = collectGroupedProviders([...AppState.shows, ...AppState.movies]);
+    populatePlatformSelect('profile-series-platform', unifiedGrouped, AppState.profileSeriesPlatform);
+    populatePlatformSelect('profile-movies-platform', unifiedGrouped, AppState.profileMoviesPlatform);
     AppState.profileSeriesPlatform = document.getElementById('profile-series-platform')?.value || 'all';
     AppState.profileMoviesPlatform = document.getElementById('profile-movies-platform')?.value || 'all';
 }
@@ -7366,6 +7489,28 @@ async function ensureProvidersForLibrary(tipo) {
     return { fetchedCount, failedCount };
 }
 
+function scheduleProfileProviderHydration(targetType) {
+    if (typeof getWatchProviders !== 'function') return;
+    if (typeof hasTmdbConfig === 'function' && !hasTmdbConfig()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const targetItems = targetType === 'movie' ? AppState.movies : AppState.shows;
+    const hasPending = targetItems.some(item => (
+        itemNeedsWatchProvidersRefresh(item)
+        && !failedProviderFetchKeys.has(`${targetType}:${item.id_tmdb}`)
+    ));
+    if (!hasPending) return;
+
+    const gen = ++profileProviderHydrationGen;
+    void (async () => {
+        const { fetchedCount } = await ensureProvidersForLibrary(targetType);
+        if (gen !== profileProviderHydrationGen || fetchedCount <= 0) return;
+        if (AppState.currentTab !== 'profile') return;
+        populatePlatformFilters();
+        paintProfileLibrary({ onlyLibrary: true, targetKind: targetType === 'movie' ? 'movies' : 'series' });
+    })();
+}
+
 async function onProfilePlatformChange(kind) {
     const selectId = kind === 'movies' ? 'profile-movies-platform' : 'profile-series-platform';
     const value = document.getElementById(selectId)?.value || 'all';
@@ -7375,29 +7520,12 @@ async function onProfilePlatformChange(kind) {
         AppState.profileSeriesPlatform = value;
     }
 
+    // Filtrado instantáneo con los datos ya cargados (sin bloquear la UI)
+    paintProfileLibrary({ onlyLibrary: true, targetKind: kind });
+
     if (value !== 'all') {
-        showLoading(true);
-        try {
-            const targetType = kind === 'movies' ? 'movie' : 'tv';
-            let guard = 0;
-            while (guard < 10) {
-                const { fetchedCount } = await ensureProvidersForLibrary(targetType);
-                if (fetchedCount === 0) break;
-                guard += 1;
-            }
-            populatePlatformFilters();
-            if (kind === 'movies') {
-                const el = document.getElementById('profile-movies-platform');
-                if (el) el.value = AppState.profileMoviesPlatform;
-            } else {
-                const el = document.getElementById('profile-series-platform');
-                if (el) el.value = AppState.profileSeriesPlatform;
-            }
-        } finally {
-            showLoading(false);
-        }
+        scheduleProfileProviderHydration(kind === 'movies' ? 'movie' : 'tv');
     }
-    await renderProfileView();
 }
 
 function getProfileCardsEmptyHtml(type, options = {}) {
@@ -8677,6 +8805,89 @@ function initExploreYearOptions() {
     select.innerHTML = options.join('');
 }
 
+const EXPLORE_EXCLUDED_RENT_BUY_KEYS = new Set([
+    'google play movies',
+    'google play peliculas',
+    'microsoft store',
+    'youtube',
+    'youtube premium',
+    'chili',
+]);
+
+const EXPLORE_PREFERRED_PROVIDER_IDS = {
+    netflix: 8,
+    'prime video': 119,
+    'disney+': 337,
+    max: 1899,
+    'apple tv': 350,
+    'movistar plus+': 149,
+    skyshowtime: 1773,
+    filmin: 63,
+    atresplayer: 62,
+    rtve: 541,
+};
+
+const EXPLORE_CROSS_TYPE_GENRE_MAP = {
+    tv: {
+        28: 10759,     // Acción -> Acción y Aventura
+        12: 10759,     // Aventura -> Acción y Aventura
+        878: 10765,    // Ciencia ficción -> Sci-Fi & Fantasy
+        14: 10765,     // Fantasía -> Sci-Fi & Fantasy
+        10752: 10768,  // Bélica -> Guerra y Política
+    },
+    movie: {
+        10759: 28,     // Acción y Aventura -> Acción
+        10765: 878,    // Sci-Fi & Fantasy -> Ciencia ficción
+        10768: 10752,  // Guerra y Política -> Bélica
+    },
+};
+
+function groupExploreDirectoryProviders(providers = []) {
+    const groupsByKey = new Map();
+    for (const p of providers || []) {
+        const id = Number(p?.provider_id);
+        const rawName = String(p?.provider_name || '').trim();
+        if (!id || !rawName) continue;
+        const normalizedKey = String(p?.normalizedKey || rawName).trim().toLowerCase();
+        if (EXPLORE_EXCLUDED_RENT_BUY_KEYS.has(normalizedKey)) continue;
+
+        const canonicalName = normalizeProviderName(rawName) || rawName;
+        let group = groupsByKey.get(normalizedKey);
+        if (!group) {
+            group = {
+                key: normalizedKey,
+                name: canonicalName,
+                ids: [],
+                rawEntries: [],
+            };
+            groupsByKey.set(normalizedKey, group);
+        }
+        if (!group.ids.includes(id)) {
+            group.ids.push(id);
+            group.rawEntries.push({ id, rawName });
+        }
+    }
+
+    const grouped = [];
+    for (const group of groupsByKey.values()) {
+        const preferredId = EXPLORE_PREFERRED_PROVIDER_IDS[group.key];
+        let primary = preferredId && group.ids.includes(preferredId) ? preferredId : null;
+        if (!primary) {
+            const nonAds = group.rawEntries.find(e => !/\bads\b|\bwith ads\b|\bchannel\b|\bstore\b|\bvideo\b$/i.test(e.rawName));
+            primary = nonAds ? nonAds.id : group.ids[0];
+        }
+        grouped.push({
+            provider_id: primary,
+            provider_name: group.name,
+            normalizedKey: group.key,
+            allIds: group.ids,
+        });
+    }
+
+    grouped.sort((a, b) => (a.provider_name || '').localeCompare(b.provider_name || '', 'es'));
+    return grouped;
+}
+
 async function ensureExplorePlatformOptions(mediaType = AppState.exploreTrendingTab) {
     const type = mediaType === 'movie' ? 'movie' : 'tv';
     const country = getPreferredProviderCountry();
@@ -8689,7 +8900,7 @@ async function ensureExplorePlatformOptions(mediaType = AppState.exploreTrending
         try {
             providers = await window.getWatchProviderDirectory(type, country);
             if (!AppState.exploreProvidersCache || typeof AppState.exploreProvidersCache !== 'object') {
-                AppState.exploreProvidersCache = { tv: null, movie: null };
+                AppState.exploreProvidersCache = {};
             }
             AppState.exploreProvidersCache[cacheKey] = providers;
         } catch (err) {
@@ -8698,20 +8909,37 @@ async function ensureExplorePlatformOptions(mediaType = AppState.exploreTrending
         }
     }
 
-    const seen = new Set();
-    const list = (Array.isArray(providers) ? providers : []).filter((p) => {
-        const id = Number(p?.provider_id);
-        if (!id || seen.has(id)) return false;
-        seen.add(id);
-        return Boolean(p?.provider_name);
-    });
-    list.sort((a, b) => (a.provider_name || '').localeCompare(b.provider_name || '', 'es'));
+    const list = groupExploreDirectoryProviders(Array.isArray(providers) ? providers : []);
+    if (!AppState.exploreProviderIdsByOption || typeof AppState.exploreProviderIdsByOption !== 'object') {
+        AppState.exploreProviderIdsByOption = {};
+    }
+    const idMap = {};
+    for (const entry of list) {
+        idMap[String(entry.provider_id)] = entry.allIds;
+    }
+    AppState.exploreProviderIdsByOption[cacheKey] = idMap;
 
-    const currentPlatform = String(AppState.exploreFilters?.platform || (AppState.exploreFilters?.subsOnly ? 'subs' : ''));
-    const isValid = !currentPlatform || currentPlatform === 'subs' || list.some(p => String(p.provider_id) === currentPlatform);
-    if (!isValid && AppState.exploreFilters) {
+    let currentPlatform = String(AppState.exploreFilters?.platform || (AppState.exploreFilters?.subsOnly ? 'subs' : ''));
+    const currentKey = String(AppState.exploreFilters?.platformKey || '').trim().toLowerCase();
+    let matchedEntry = currentPlatform && currentPlatform !== 'subs'
+        ? list.find(p => String(p.provider_id) === currentPlatform || p.allIds.includes(Number(currentPlatform)))
+        : null;
+    if (!matchedEntry && currentKey) {
+        matchedEntry = list.find(p => p.normalizedKey === currentKey) || null;
+    }
+
+    const isValid = !currentPlatform || currentPlatform === 'subs' || Boolean(matchedEntry);
+    if (matchedEntry) {
+        currentPlatform = String(matchedEntry.provider_id);
+        if (AppState.exploreFilters) {
+            AppState.exploreFilters.platform = currentPlatform;
+            AppState.exploreFilters.platformKey = matchedEntry.normalizedKey;
+        }
+    } else if (!isValid && AppState.exploreFilters) {
         AppState.exploreFilters.platform = '';
+        AppState.exploreFilters.platformKey = '';
         AppState.exploreFilters.subsOnly = false;
+        currentPlatform = '';
     }
 
     select.innerHTML = [
@@ -8732,7 +8960,7 @@ async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab
         try {
             genres = await window.getGenres(type);
             if (!AppState.exploreGenresCache || typeof AppState.exploreGenresCache !== 'object') {
-                AppState.exploreGenresCache = { tv: null, movie: null };
+                AppState.exploreGenresCache = {};
             }
             AppState.exploreGenresCache[type] = genres;
         } catch (err) {
@@ -8748,10 +8976,30 @@ async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab
     }));
     list.sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
-    const currentGenre = String(AppState.exploreFilters?.genre || '');
-    const stillValid = !currentGenre || list.some(g => String(g.id) === currentGenre);
-    if (!stillValid && AppState.exploreFilters) {
+    let currentGenre = String(AppState.exploreFilters?.genre || '');
+    let matchedGenre = currentGenre ? list.find(g => String(g.id) === currentGenre) : null;
+    if (!matchedGenre && currentGenre) {
+        const mappedId = EXPLORE_CROSS_TYPE_GENRE_MAP[type]?.[Number(currentGenre)];
+        if (mappedId) {
+            matchedGenre = list.find(g => g.id === mappedId) || null;
+        }
+        if (!matchedGenre && AppState.exploreFilters?.genreKey) {
+            const gKey = String(AppState.exploreFilters.genreKey).toLowerCase();
+            matchedGenre = list.find(g => g.name.toLowerCase() === gKey) || null;
+        }
+    }
+
+    const stillValid = !currentGenre || Boolean(matchedGenre);
+    if (matchedGenre) {
+        currentGenre = String(matchedGenre.id);
+        if (AppState.exploreFilters) {
+            AppState.exploreFilters.genre = currentGenre;
+            AppState.exploreFilters.genreKey = matchedGenre.name.toLowerCase();
+        }
+    } else if (!stillValid && AppState.exploreFilters) {
         AppState.exploreFilters.genre = '';
+        AppState.exploreFilters.genreKey = '';
+        currentGenre = '';
     }
 
     select.innerHTML = [
@@ -8762,7 +9010,7 @@ async function ensureExploreGenreOptions(mediaType = AppState.exploreTrendingTab
 }
 
 function syncExploreFilterControls() {
-    const filters = AppState.exploreFilters || { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' };
+    const filters = AppState.exploreFilters || { platform: '', platformKey: '', subsOnly: false, genre: '', genreKey: '', year: '', minRating: '', sort: 'popularity' };
     const isOpen = Boolean(AppState.exploreFiltersOpen);
     const activeCount = getActiveExploreFilterCount(filters);
     const bar = document.getElementById('explore-filters-bar');
@@ -8807,16 +9055,25 @@ function syncExploreFilterControls() {
 }
 
 function onExploreFilterChange() {
-    const platform = document.getElementById('explore-filter-platform')?.value || '';
-    const genre = document.getElementById('explore-filter-genre')?.value || '';
+    const platformSel = document.getElementById('explore-filter-platform');
+    const genreSel = document.getElementById('explore-filter-genre');
+    const platform = platformSel?.value || '';
+    const platformLabel = platform && platform !== 'subs'
+        ? (platformSel?.selectedOptions?.[0]?.textContent || '')
+        : '';
+    const platformKey = platformLabel ? (normalizeProviderName(platformLabel) || platformLabel).toLowerCase() : '';
+    const genre = genreSel?.value || '';
+    const genreLabel = genre ? (genreSel?.selectedOptions?.[0]?.textContent || '') : '';
     const year = document.getElementById('explore-filter-year')?.value || '';
     const minRating = document.getElementById('explore-filter-rating')?.value || '';
     const sort = document.getElementById('explore-filter-sort')?.value || 'popularity';
     AppState.exploreFilters = {
         ...AppState.exploreFilters,
         platform,
+        platformKey,
         subsOnly: platform === 'subs',
         genre,
+        genreKey: genreLabel.toLowerCase(),
         year,
         minRating,
         sort,
@@ -8832,6 +9089,7 @@ function toggleExploreSubsFilter() {
         ...AppState.exploreFilters,
         subsOnly: nextSubsOnly,
         platform: nextSubsOnly ? 'subs' : '',
+        platformKey: '',
     };
     syncExploreFilterControls();
     setScrollTop(0, 'auto');
@@ -8839,7 +9097,7 @@ function toggleExploreSubsFilter() {
 }
 
 function resetExploreFilters() {
-    AppState.exploreFilters = { platform: '', subsOnly: false, genre: '', year: '', minRating: '', sort: 'popularity' };
+    AppState.exploreFilters = { platform: '', platformKey: '', subsOnly: false, genre: '', genreKey: '', year: '', minRating: '', sort: 'popularity' };
     syncExploreFilterControls();
     setScrollTop(0, 'auto');
     void renderExplore();
@@ -9023,12 +9281,17 @@ async function renderExplore() {
         return;
     }
 
+    const renderGen = ++exploreRenderGen;
     setExploreTrendingTabsVisible(true);
     setExploreFiltersBarVisible(true);
     initExploreYearOptions();
     syncExploreFilterControls();
-    void ensureExplorePlatformOptions(mediaType).then(() => syncExploreFilterControls());
-    void ensureExploreGenreOptions(mediaType).then(() => syncExploreFilterControls());
+    await Promise.all([
+        ensureExplorePlatformOptions(mediaType),
+        ensureExploreGenreOptions(mediaType),
+    ]);
+    if (renderGen !== exploreRenderGen) return;
+    syncExploreFilterControls();
 
     const filters = AppState.exploreFilters || {};
     if (hasActiveExploreFilters(filters) && typeof window.discoverMedia === 'function') {
@@ -9078,7 +9341,9 @@ async function renderExplore() {
             } else if (filters.platform) {
                 const pid = Number(filters.platform);
                 if (pid > 0) {
-                    providerIds = [pid];
+                    const cacheKey = `${mediaType}:${getPreferredProviderCountry()}`;
+                    const groupIds = AppState.exploreProviderIdsByOption?.[cacheKey]?.[String(pid)];
+                    providerIds = Array.isArray(groupIds) && groupIds.length ? groupIds : [pid];
                 }
             }
 
@@ -9093,7 +9358,7 @@ async function renderExplore() {
             });
 
             const liveQuery = (document.getElementById('search-input')?.value || '').trim();
-            if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || !hasActiveExploreFilters(AppState.exploreFilters)) {
+            if (renderGen !== exploreRenderGen || liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || !hasActiveExploreFilters(AppState.exploreFilters)) {
                 return;
             }
 
@@ -11220,16 +11485,22 @@ async function connectDrive() {
         return;
     }
 
+    const authOptions = forceAccountPickerOnNextConnect
+        ? { prompt: 'select_account', force: true }
+        : {};
+
     try {
         if (typeof hasGoogleConfig === 'function' && !hasGoogleConfig()) {
             throw new Error('CONFIG_MISSING');
         }
         if (typeof isDriveServiceReady === 'function' && isDriveServiceReady()) {
-            await authenticate();
+            await authenticate(authOptions);
         } else {
             await initDriveService();
-            await authenticate();
+            await authenticate(authOptions);
         }
+        setPersistedDriveConnected(true);
+        forceAccountPickerOnNextConnect = false;
         updateDriveStatus(true);
         showToast('Conectado a Google Drive', 'success');
         await enterAppAfterDrive();
@@ -11254,11 +11525,70 @@ async function connectDrive() {
 }
 
 /**
+ * Cambia a otra cuenta de Google Drive limpiando caché de sesión/archivo y forzando el selector de cuenta.
+ */
+async function switchDriveAccount() {
+    const configError = getConfigSetupError();
+    if (configError) {
+        showToast(configError, 'error');
+        return;
+    }
+
+    // Guardar copia local de la cuenta actual antes de abrir el selector (sincrono para preservar user activation)
+    if (AppState.driveUserId) {
+        flushSaveLocalData();
+        saveLocalDataImmediate();
+    }
+
+    try {
+        if (typeof hasGoogleConfig === 'function' && !hasGoogleConfig()) {
+            throw new Error('CONFIG_MISSING');
+        }
+        if (typeof isDriveServiceReady === 'function' && isDriveServiceReady()) {
+            await authenticate({ prompt: 'select_account', force: true });
+        } else {
+            await initDriveService();
+            await authenticate({ prompt: 'select_account', force: true });
+        }
+
+        if (typeof resetDriveDataFileCache === 'function') {
+            resetDriveDataFileCache();
+        }
+        clearTimeout(syncToDriveTimeout);
+        AppState.syncDirty = false;
+        AppState.driveLoadOk = false;
+        setPersistedDriveConnected(true);
+        forceAccountPickerOnNextConnect = false;
+
+        await enterAppAfterDrive();
+        renderCurrentView();
+        renderSettings();
+        const activeUser = getStoredDriveUser();
+        const label = activeUser?.email || activeUser?.name || '';
+        showToast(label ? `Cuenta cambiada a ${label}` : 'Cuenta de Google cambiada', 'success');
+    } catch (error) {
+        console.error('[App] Error cambiando de cuenta Google:', error);
+        const msg = typeof formatDriveError === 'function'
+            ? formatDriveError(error)
+            : String(error?.error || error?.message || error || '');
+        if (msg.includes('popup_closed') || msg.includes('access_denied')) {
+            showToast('Cambio de cuenta cancelado', 'info');
+        } else if (msg.includes('popup_failed') || msg.includes('popup_timeout') || msg.toLowerCase().includes('popup')) {
+            showToast('El navegador bloqueó el popup de Google. Permite popups para este sitio.', 'error');
+        } else {
+            showToast(msg ? `No se pudo cambiar de cuenta: ${msg}` : 'No se pudo cambiar de cuenta', 'error');
+        }
+    }
+}
+
+/**
  * Desconecta de Google Drive
  */
 function disconnectDrive() {
     const prevUserId = AppState.driveUserId;
     signOut();
+    setPersistedDriveConnected(false);
+    forceAccountPickerOnNextConnect = true;
     AppState.driveReady = false;
     AppState.driveLoadOk = false;
     AppState.syncDirty = false;
@@ -11285,6 +11615,7 @@ function updateDriveStatus(connected) {
     const originHint = document.getElementById('drive-origin-hint');
     const connectBtn = document.getElementById('btn-connect-drive');
     const disconnectBtn = document.getElementById('btn-disconnect-drive');
+    const switchAccountBtn = document.getElementById('btn-switch-drive-account');
     const syncBtn = document.getElementById('btn-sync-drive');
 
     if (!statusDiv || !connectBtn || !disconnectBtn) {
@@ -11297,16 +11628,35 @@ function updateDriveStatus(connected) {
         originHint.textContent = `Origen actual: ${origin} — debe coincidir con un origen autorizado en Google Cloud Console.`;
     }
 
+    const storedUser = getStoredDriveUser();
+    const userLabel = storedUser?.email || storedUser?.name || '';
+    const hasCachedAccount = Boolean(connected || AppState.driveUserId || storedUser?.id);
+
     if (connected) {
+        const accountSuffix = userLabel ? ` (${escapeHtml(userLabel)})` : '';
         statusDiv.innerHTML = `
             <span class="tvst-drive-badge is-connected">
                 ${UI_ICONS.check}
-                <span>Conectado — los cambios se sincronizan automáticamente</span>
+                <span>Conectado${accountSuffix} — los cambios se sincronizan automáticamente</span>
             </span>
         `;
         connectBtn.classList.add('hidden');
         disconnectBtn.classList.remove('hidden');
+        switchAccountBtn?.classList.remove('hidden');
         syncBtn?.classList.remove('hidden');
+    } else if (hasCachedAccount) {
+        const accountSuffix = userLabel ? ` (${escapeHtml(userLabel)})` : '';
+        statusDiv.innerHTML = `
+            <span class="tvst-drive-badge is-disconnected">
+                ${UI_ICONS.alert}
+                <span>Sesión caducada${accountSuffix} — reconecta para sincronizar</span>
+            </span>
+        `;
+        connectBtn.textContent = 'Reconectar Google Drive';
+        connectBtn.classList.remove('hidden');
+        disconnectBtn.classList.remove('hidden');
+        switchAccountBtn?.classList.remove('hidden');
+        syncBtn?.classList.add('hidden');
     } else {
         statusDiv.innerHTML = `
             <span class="tvst-drive-badge is-disconnected">
@@ -11314,8 +11664,10 @@ function updateDriveStatus(connected) {
                 <span>No conectado</span>
             </span>
         `;
+        connectBtn.textContent = 'Conectar Google Drive';
         connectBtn.classList.remove('hidden');
         disconnectBtn.classList.add('hidden');
+        switchAccountBtn?.classList.add('hidden');
         syncBtn?.classList.add('hidden');
     }
 }
@@ -12324,6 +12676,7 @@ window.App = {
     handleSearch,
     addItem,
     connectDrive,
+    switchDriveAccount,
     disconnectDrive,
     exportData,
     importData,
@@ -12340,6 +12693,7 @@ window.switchProfileTab = switchProfileTab;
 window.switchSettingsSubTab = switchSettingsSubTab;
 window.toggleProfileExpanded = toggleProfileExpanded;
 window.renderProfileView = renderProfileView;
+window.onProfileLibraryFilterChange = onProfileLibraryFilterChange;
 window.onProfileSearchInput = onProfileSearchInput;
 window.clearProfileSearch = clearProfileSearch;
 window.resetProfileFilters = resetProfileFilters;
@@ -12378,6 +12732,7 @@ window.renderExplore = renderExplore;
 window.addItem = addItem;
 window.addFromDetail = addFromDetail;
 window.connectDrive = connectDrive;
+window.switchDriveAccount = switchDriveAccount;
 window.connectDriveFromGate = connectDriveFromGate;
 window.continueWithoutDrive = continueWithoutDrive;
 window.disconnectDrive = disconnectDrive;

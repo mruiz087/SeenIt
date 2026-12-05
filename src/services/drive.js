@@ -296,18 +296,20 @@ function requestAccessToken(prompt) {
 
 async function ensureValidAccessToken(options = {}) {
     const interactive = Boolean(options.interactive);
+    const prompt = typeof options.prompt === 'string' ? options.prompt : '';
+    const forcePrompt = Boolean(options.force || prompt === 'select_account' || prompt === 'consent');
 
-    if (isTokenFresh()) {
+    if (!forcePrompt && isTokenFresh()) {
         return { access_token: accessToken };
     }
 
     if (interactive) {
         renewPromise = null;
         try {
-            return await requestAccessToken('');
+            return await requestAccessToken(prompt);
         } catch (err) {
             const msg = formatDriveError(err).toLowerCase();
-            if (msg.includes('consent_required') || msg.includes('interaction_required')) {
+            if (!prompt && (msg.includes('consent_required') || msg.includes('interaction_required'))) {
                 return await requestAccessToken('consent');
             }
             throw err;
@@ -338,11 +340,15 @@ async function ensureValidAccessToken(options = {}) {
     return renewPromise;
 }
 
-async function authenticate() {
+async function authenticate(options = {}) {
     if (!gisInited || !tokenClient) {
         throw new Error('Servicio no inicializado. Llama a initDriveService() primero.');
     }
-    return ensureValidAccessToken({ interactive: true });
+    return ensureValidAccessToken({
+        interactive: true,
+        prompt: typeof options?.prompt === 'string' ? options.prompt : '',
+        force: Boolean(options?.force),
+    });
 }
 
 function signOut() {

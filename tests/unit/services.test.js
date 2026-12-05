@@ -11,17 +11,21 @@ import {
     resetTmdbCachesForTests,
 } from '../../src/services/tmdb.js';
 import {
+    authenticate,
     ensureValidAccessToken,
     formatDriveError,
     hasGoogleConfig,
+    initDriveService,
     isAuthenticated,
     persistDriveToken,
     resetDriveStateForTests,
     restoreAccessToken,
 } from '../../src/services/drive.js';
 import {
+    collectGroupedProviders,
     getStreamingProviderNames,
     itemNeedsWatchProvidersRefresh,
+    matchesGroupedPlatform,
     resolvePosterProviderBadge,
 } from '../../src/core/normalizers.js';
 
@@ -303,6 +307,54 @@ describe('TMDB ES module service', () => {
             watch_providers: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
         }, ['Netflix'])).toBeNull();
     });
+
+    it('groups major streaming providers and collapses non-featured streaming services into Otros', () => {
+        const library = [
+            {
+                watch_providers: [
+                    { provider_id: 8, provider_name: 'Netflix Standard with Ads', types: ['flatrate'] },
+                    { provider_id: 2, provider_name: 'Apple TV', types: ['rent', 'buy'] },
+                ],
+            },
+            {
+                watch_providers: [
+                    { provider_id: 337, provider_name: 'Disney Plus', types: ['flatrate'] },
+                    { provider_id: 300, provider_name: 'Pluto TV', types: ['free'] },
+                ],
+            },
+        ];
+
+        const grouped = collectGroupedProviders(library);
+        expect(grouped).toEqual({
+            featured: ['Netflix', 'Disney+'],
+            hasOther: true,
+            options: ['Netflix', 'Disney+', 'Otros'],
+        });
+
+        expect(matchesGroupedPlatform(library[0], 'all')).toBe(true);
+        expect(matchesGroupedPlatform(library[0], 'Netflix')).toBe(true);
+        expect(matchesGroupedPlatform(library[0], 'Apple TV')).toBe(false);
+        expect(matchesGroupedPlatform(library[0], 'Otros')).toBe(false);
+        expect(matchesGroupedPlatform(library[1], 'Otros')).toBe(true);
+        expect(matchesGroupedPlatform(library[1], 'Disney+')).toBe(true);
+    });
+
+    it('filters movie discover requests to streaming monetization types across grouped brand IDs', async () => {
+        globalThis.CONFIG_TMDB_API_KEY = 'valid_tmdb_key_123';
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ page: 1, total_results: 1, results: [{ id: 101, title: 'Movie A', release_date: '2024-01-01' }] }),
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await discoverMedia('movie', { providerIds: [350, 2], watchRegion: 'ES' });
+        const calledUrl = String(fetchMock.mock.calls[0][0]);
+        expect(calledUrl).toContain('/discover/movie');
+        expect(calledUrl).toContain('with_watch_providers=350%7C2');
+        expect(calledUrl).toContain('watch_region=ES');
+        expect(calledUrl).toContain('with_watch_monetization_types=flatrate%7Cfree%7Cads');
+    });
 });
 
 describe('Drive ES module service', () => {
@@ -354,5 +406,29 @@ describe('Drive ES module service', () => {
         await expect(ensureValidAccessToken({ interactive: false })).rejects.toMatchObject({
             code: 'USER_ACTIVATION_REQUIRED',
         });
+    });
+
+    it('forces account picker prompt even with fresh token when switching Drive accounts', async () => {
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+        persistDriveToken('old-tok', 3600);
+        const promptsSeen = [];
+        vi.stubGlobal('google', {
+            accounts: {
+                oauth2: {
+                    initTokenClient: (cfg) => ({
+                        requestAccessToken: ({ prompt }) => {
+                            promptsSeen.push(prompt);
+                            cfg.callback({ access_token: 'new-tok', expires_in: 3600 });
+                        },
+                    }),
+                },
+            },
+        });
+
+        await initDriveService();
+        const resp = await authenticate({ prompt: 'select_account', force: true });
+        expect(promptsSeen).toEqual(['select_account']);
+        expect(resp.access_token).toBe('new-tok');
+        expect(JSON.parse(localStorage.getItem('seenit_drive_token')).accessToken).toBe('new-tok');
     });
 });

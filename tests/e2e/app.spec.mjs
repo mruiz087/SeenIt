@@ -1165,4 +1165,329 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('unifies grouped Profile platform lists, filters instantaneously, and fixes Explore movie discover filters', async ({ page, context }) => {
+        const pageErrors = [];
+        const discoverRequests = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/genre/tv/list')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        genres: [
+                            { id: 10759, name: 'Action & Adventure' },
+                            { id: 18, name: 'Drama' },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/genre/movie/list')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        genres: [
+                            { id: 28, name: 'Action' },
+                            { id: 18, name: 'Drama' },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/watch/providers/tv')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { provider_id: 8, provider_name: 'Netflix' },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/watch/providers/movie')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            { provider_id: 10, provider_name: 'Amazon Video' },
+                            { provider_id: 119, provider_name: 'Amazon Prime Video' },
+                            { provider_id: 3, provider_name: 'Google Play Movies' },
+                            { provider_id: 8, provider_name: 'Netflix' },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/discover/tv')) {
+                discoverRequests.push(url);
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        page: 1,
+                        total_results: 1,
+                        results: [{ id: 801, name: 'Serie Acción TV', first_air_date: '2024-02-01', vote_average: 8.1 }],
+                    }),
+                });
+            }
+            if (url.includes('/discover/movie')) {
+                discoverRequests.push(url);
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        page: 1,
+                        total_results: 1,
+                        results: [{ id: 901, title: 'Película Prime Filtrada', release_date: '2024-03-01', vote_average: 7.9 }],
+                    }),
+                });
+            }
+            if (url.includes('/trending/tv/day')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ results: [{ id: 301, name: 'Tendencia TV', first_air_date: '2025-01-01' }] }),
+                });
+            }
+            if (url.includes('/trending/movie/day')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ results: [{ id: 302, title: 'Tendencia Cine', release_date: '2025-01-01' }] }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            localStorage.setItem('seenit_data', JSON.stringify({
+                movies: [
+                    {
+                        id_tmdb: 501,
+                        tipo: 'movie',
+                        titulo: 'Película Netflix',
+                        estado: 'completed',
+                        fecha_estreno: '2024-01-10',
+                        watch_providers: [
+                            { provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', types: ['flatrate'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 502,
+                        tipo: 'movie',
+                        titulo: 'Película Pluto',
+                        estado: 'pending',
+                        fecha_estreno: '2024-02-10',
+                        watch_providers: [
+                            { provider_id: 300, provider_name: 'Pluto TV', logo_path: '/pluto.png', types: ['free'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 601,
+                        tipo: 'tv',
+                        titulo: 'Serie Disney Only',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, episodio_count: 1 }],
+                        episodios_emitidos: 1,
+                        episodios_vistos_count: 0,
+                        watch_providers: [
+                            { provider_id: 337, provider_name: 'Disney Plus', logo_path: '/dp.png', types: ['flatrate'] },
+                        ],
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-05-01T10:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        // 1. Perfil: Series y Películas muestran EXACTAMENTE la misma lista agrupada unificada
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        const expectedUnifiedOptions = ['Todas las plataformas', 'Netflix', 'Disney+', 'Otros'];
+        await expect(page.locator('#profile-series-platform option')).toHaveText(expectedUnifiedOptions);
+        await expect(page.locator('#profile-movies-platform option')).toHaveText(expectedUnifiedOptions);
+
+        // Filtrado instantáneo sin bloquear UI (#loading oculto)
+        await page.locator('#profile-tab-movies').click();
+        await page.locator('#profile-movies-platform').selectOption('Otros');
+        await expect(page.locator('#loading')).toBeHidden();
+        await expect(page.locator('#profile-movies-container .profile-card')).toHaveCount(1);
+        await expect(page.locator('#profile-movies-container')).toContainText('Película Pluto');
+
+        // 2. Explorar: filtrar en Películas agrupa marcas streaming y remapea género TV -> Cine sin carreras
+        await page.locator('.tvst-bottom-nav-btn[data-tab="explore"]').click();
+        await page.locator('#explore-filters-toggle').click();
+        await page.locator('#explore-filter-genre').selectOption('10759');
+        await expect(page.locator('#search-results')).toContainText('Serie Acción TV');
+
+        await page.locator('#explore-trending-tab-movie').click();
+        // Género 10759 (Acción y Aventura) debe haberse remapeado automáticamente a 28 (Acción) antes de /discover/movie
+        await expect(page.locator('#explore-filter-genre')).toHaveValue('28');
+        await expect(page.locator('#search-results')).toContainText('Película Prime Filtrada');
+
+        // Google Play Movies excluido; Amazon Prime Video + Amazon Video agrupados en Prime Video (value=119)
+        await expect(page.locator('#explore-filter-platform option[value="3"]')).toHaveCount(0);
+        await expect(page.locator('#explore-filter-platform option[value="119"]')).toHaveText('Prime Video');
+
+        await page.locator('#explore-filter-platform').selectOption('119');
+        await expect(page.locator('#search-results')).toContainText('Película Prime Filtrada');
+
+        const lastMovieDiscover = discoverRequests.filter(u => u.includes('/discover/movie')).pop() || '';
+        expect(lastMovieDiscover).toContain('with_genres=28');
+        expect(decodeURIComponent(lastMovieDiscover)).toContain('with_watch_providers=10|119');
+
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('bypasses drive gate when cached Drive connection exists and switches Google account cleanly', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";\n',
+        }));
+
+        await context.route('https://accounts.google.com/gsi/client', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: `
+                window.__gisPrompts = [];
+                window.google = {
+                    accounts: {
+                        oauth2: {
+                            initTokenClient: (cfg) => ({
+                                requestAccessToken: (opts) => {
+                                    window.__gisRequestCalls = (window.__gisRequestCalls || 0) + 1;
+                                    window.__gisPrompts.push(opts?.prompt ?? '');
+                                    cfg.callback({ access_token: 'token-account-b', expires_in: 3600 });
+                                },
+                            }),
+                            revoke: (_token, cb) => cb?.(),
+                        },
+                    },
+                };
+            `,
+        }));
+
+        await context.route('https://www.googleapis.com/drive/v3/**', async (route) => {
+            const url = route.request().url();
+            const auth = route.request().headers().authorization || '';
+            if (url.includes('/about')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        user: auth.includes('token-account-b')
+                            ? { permissionId: 'uB', emailAddress: 'personaB@example.com', displayName: 'Persona B' }
+                            : { permissionId: 'uA', emailAddress: 'personaA@example.com', displayName: 'Persona A' },
+                    }),
+                });
+            }
+            if (url.includes('/files?q=')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ files: [{ id: 'file_b', name: 'tv_showtime_data.json' }] }),
+                });
+            }
+            if (url.includes('/files/file_b?alt=media')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        movies: [
+                            {
+                                id_tmdb: 777,
+                                tipo: 'movie',
+                                titulo: 'Película Cuenta B',
+                                estado: 'pending',
+                                fecha_estreno: '2025-01-01',
+                                updatedAt: '2026-06-01T10:00:00.000Z',
+                            },
+                        ],
+                        shows: [],
+                        lists: [],
+                        lastModified: '2026-06-01T10:00:00.000Z',
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+        });
+
+        await page.addInitScript(() => {
+            localStorage.setItem('seenit_drive_connected', '1');
+            localStorage.setItem('seenit_drive_user', JSON.stringify({ id: 'uA', email: 'personaA@example.com', name: 'Persona A' }));
+            localStorage.setItem('seenit_drive_token', JSON.stringify({
+                accessToken: 'expired-token-a',
+                expiresAt: Date.now() - 60_000,
+            }));
+            localStorage.setItem('seenit_data__uA', JSON.stringify({
+                movies: [
+                    {
+                        id_tmdb: 111,
+                        tipo: 'movie',
+                        titulo: 'Película Cuenta A',
+                        estado: 'pending',
+                        fecha_estreno: '2024-01-01',
+                        updatedAt: '2026-05-01T10:00:00.000Z',
+                    },
+                ],
+                shows: [],
+                lists: [],
+                lastModified: '2026-05-01T10:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+
+        // 1. Se salta el gate inicial automáticamente aunque el token OAuth esté caducado, sin popups automáticos
+        await expect(page.locator('#drive-gate')).toBeHidden();
+        const bootGisCalls = await page.evaluate(() => window.__gisRequestCalls || 0);
+        expect(bootGisCalls).toBe(0);
+        await expect(page.locator('#sync-status-banner')).toBeVisible();
+        await expect(page.locator('#sync-status-banner-text')).toContainText('Sesión de Drive caducada');
+
+        // Carga los datos cacheados de la Cuenta A
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="111"]')).toBeVisible();
+
+        // 2. Ajustes muestra Cambiar de cuenta y Desconectar; al cambiar fuerza select_account y carga Cuenta B
+        await page.locator('.tvst-bottom-nav-btn[data-tab="settings"]').click();
+        await expect(page.locator('#drive-status')).toContainText('personaA@example.com');
+        await expect(page.locator('#btn-switch-drive-account')).toBeVisible();
+        await expect(page.locator('#btn-disconnect-drive')).toBeVisible();
+
+        await page.locator('#btn-switch-drive-account').click();
+        await expect(page.locator('#drive-status')).toContainText('personaB@example.com');
+        const prompts = await page.evaluate(() => window.__gisPrompts || []);
+        expect(prompts).toEqual(['select_account']);
+
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="777"]')).toBeVisible();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="111"]')).toHaveCount(0);
+
+        expect(pageErrors).toEqual([]);
+    });
 });

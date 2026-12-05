@@ -1636,7 +1636,7 @@ async function discoverMedia(mediaType = 'tv', filters = {}, options = {}) {
     if (Array.isArray(filters.providerIds) && filters.providerIds.length) {
         params.with_watch_providers = filters.providerIds.join('|');
         params.watch_region = country;
-        params.with_watch_monetization_types = 'flatrate';
+        params.with_watch_monetization_types = 'flatrate|free|ads';
     }
     if (filters.year) {
         const yearNum = Number(filters.year);

@@ -124,11 +124,53 @@ export function itemNeedsWatchProvidersRefresh(item) {
     return item.watch_providers.some(p => !Array.isArray(p?.types) || !p.types.length);
 }
 
+const streamingProviderNamesCache = new WeakMap();
+const FEATURED_PROVIDER_SET = new Set(FEATURED_PROVIDERS);
+
 export function getStreamingProviderNames(item) {
-    return [...new Set((item?.watch_providers || [])
+    const raw = item?.watch_providers;
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+
+    const cached = streamingProviderNamesCache.get(raw);
+    if (cached && cached.length === raw.length) {
+        return cached.names;
+    }
+
+    const names = [...new Set(raw
         .filter(isStreamingProviderEntry)
         .map(p => normalizeProviderName(p.provider_name))
         .filter(Boolean))];
+
+    streamingProviderNamesCache.set(raw, { length: raw.length, names });
+    return names;
+}
+
+export function collectGroupedProviders(items = []) {
+    const present = new Set();
+    let hasOther = false;
+    for (const item of items || []) {
+        const names = getStreamingProviderNames(item);
+        for (const name of names) {
+            if (FEATURED_PROVIDER_SET.has(name)) {
+                present.add(name);
+            } else {
+                hasOther = true;
+            }
+        }
+    }
+    const featured = FEATURED_PROVIDERS.filter(name => present.has(name));
+    const options = hasOther ? [...featured, PROVIDER_OTHER] : featured;
+    return { featured, hasOther, options };
+}
+
+export function matchesGroupedPlatform(item, platform) {
+    if (!platform || platform === 'all') return true;
+    const names = getStreamingProviderNames(item);
+    if (!names.length) return false;
+    if (platform === PROVIDER_OTHER) {
+        return names.some(name => !FEATURED_PROVIDER_SET.has(name));
+    }
+    return names.includes(platform);
 }
 
 export function resolvePosterProviderBadge(item, mySubscriptions = []) {

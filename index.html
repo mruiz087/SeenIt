@@ -205,7 +205,7 @@
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                                 </button>
                             </div>
-                            <select id="profile-series-filter" onchange="renderProfileView()" class="tvst-profile-filter">
+                            <select id="profile-series-filter" onchange="onProfileLibraryFilterChange('series')" class="tvst-profile-filter">
                                 <option value="all">Todas</option>
                                 <option value="pending">Pendiente</option>
                                 <option value="watching">Viendo</option>
@@ -216,7 +216,7 @@
                             <select id="profile-series-platform" onchange="onProfilePlatformChange('series')" class="tvst-profile-filter">
                                 <option value="all">Todas las plataformas</option>
                             </select>
-                            <select id="profile-series-sort" onchange="renderProfileView()" class="tvst-profile-filter">
+                            <select id="profile-series-sort" onchange="onProfileLibraryFilterChange('series')" class="tvst-profile-filter">
                                 <option value="name">Nombre A–Z</option>
                                 <option value="tmdb">Nota TMDB</option>
                                 <option value="rating">Tu nota</option>
@@ -298,7 +298,7 @@
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                                 </button>
                             </div>
-                            <select id="profile-movies-filter" onchange="renderProfileView()" class="tvst-profile-filter">
+                            <select id="profile-movies-filter" onchange="onProfileLibraryFilterChange('movies')" class="tvst-profile-filter">
                                 <option value="all">Todas</option>
                                 <option value="pending">Pendiente</option>
                                 <option value="completed">Vista</option>
@@ -306,7 +306,7 @@
                             <select id="profile-movies-platform" onchange="onProfilePlatformChange('movies')" class="tvst-profile-filter">
                                 <option value="all">Todas las plataformas</option>
                             </select>
-                            <select id="profile-movies-sort" onchange="renderProfileView()" class="tvst-profile-filter">
+                            <select id="profile-movies-sort" onchange="onProfileLibraryFilterChange('movies')" class="tvst-profile-filter">
                                 <option value="name">Nombre A–Z</option>
                                 <option value="tmdb">Nota TMDB</option>
                                 <option value="rating">Tu nota</option>
@@ -458,6 +458,7 @@
                             <div class="tvst-settings-actions">
                                 <button type="button" id="btn-connect-drive" onclick="connectDrive()" class="tvst-settings-btn is-primary">Conectar Google Drive</button>
                                 <button type="button" id="btn-sync-drive" onclick="loadFromDrive()" class="hidden tvst-settings-btn">Sincronizar ahora</button>
+                                <button type="button" id="btn-switch-drive-account" onclick="switchDriveAccount()" class="hidden tvst-settings-btn">Cambiar de cuenta</button>
                                 <button type="button" id="btn-disconnect-drive" onclick="disconnectDrive()" class="hidden tvst-settings-btn">Desconectar</button>
                             </div>
                         </div>
