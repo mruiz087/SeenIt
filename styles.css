@@ -711,9 +711,7 @@ summary:focus-visible,
     color: var(--tvst-muted);
     border-top: 1px solid var(--tvst-border);
     border-bottom: 1px solid var(--tvst-border);
-    background: var(--tvst-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--tvst-glass-solid);
     position: sticky;
     top: var(--tvst-subnav-h);
     z-index: 15;
@@ -879,9 +877,7 @@ summary:focus-visible,
     height: 2.25rem;
     border-radius: 50%;
     border: 1.5px solid rgba(255, 255, 255, 0.35);
-    background: rgba(10, 10, 14, 0.72);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(10, 10, 14, 0.84);
     color: #f4f4f5;
     display: inline-flex;
     align-items: center;
@@ -914,9 +910,7 @@ summary:focus-visible,
     top: 0.35rem;
     z-index: 2;
     border-radius: 0.38rem;
-    background: rgba(9, 9, 12, 0.84);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(9, 9, 12, 0.88);
     border: 1px solid rgba(255, 255, 255, 0.1);
     color: #fff;
     padding: 0.14rem 0.38rem;
@@ -948,9 +942,7 @@ summary:focus-visible,
     height: 1.85rem;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 50%;
-    background: rgba(9, 9, 12, 0.74);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(9, 9, 12, 0.84);
     color: rgba(255, 255, 255, 0.75);
     cursor: pointer;
     display: inline-flex;
@@ -1046,9 +1038,7 @@ summary:focus-visible,
     gap: 0.2rem;
     padding: 0.14rem;
     border-radius: 0.46rem;
-    background: rgba(9, 9, 12, 0.88);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(9, 9, 12, 0.9);
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
     color: #f4f4f5;
@@ -1397,9 +1387,7 @@ summary:focus-visible,
     position: sticky;
     top: calc(var(--tvst-profile-tabs-h) - 1px);
     z-index: 40;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: var(--tvst-glass-solid);
     border-bottom: 1px solid var(--tvst-border);
 }
 
@@ -1524,6 +1512,13 @@ summary:focus-visible,
 .tvst-profile-filter:hover,
 .tvst-list-sort:hover {
     border-color: var(--tvst-border-strong);
+}
+
+@media (max-width: 520px) {
+    .tvst-profile-toolbar .tvst-profile-filter {
+        flex: 1 1 calc(50% - 0.35rem);
+        min-width: 0;
+    }
 }
 
 .tvst-show-more-btn {
@@ -1875,9 +1870,7 @@ summary:focus-visible,
     gap: 0.3rem;
     padding: 0.24rem 0.62rem;
     border-radius: 9999px;
-    background: rgba(9, 9, 12, 0.84);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(9, 9, 12, 0.88);
     border: 1px solid color-mix(in srgb, var(--tvst-overlay-accent) 48%, transparent);
     color: var(--tvst-overlay-accent);
     font-size: 0.68rem;
@@ -1893,9 +1886,7 @@ summary:focus-visible,
     padding: 0.34rem 0.72rem;
     border-radius: 9999px;
     border: 1px solid color-mix(in srgb, var(--tvst-overlay-accent) 55%, transparent);
-    background: rgba(9, 9, 12, 0.78);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(9, 9, 12, 0.84);
     color: var(--tvst-overlay-accent);
     font-size: 0.72rem;
     font-weight: 700;
@@ -2042,9 +2033,7 @@ summary:focus-visible,
     z-index: 2;
     padding: 0.12rem 0.38rem;
     border-radius: 0.36rem;
-    background: rgba(9, 9, 12, 0.85);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(9, 9, 12, 0.88);
     border: 1px solid color-mix(in srgb, var(--tvst-overlay-accent) 44%, transparent);
     color: var(--tvst-overlay-accent);
     font-size: 0.62rem;
@@ -2061,11 +2050,9 @@ summary:focus-visible,
     width: 1.75rem;
     height: 1.75rem;
     border-radius: 0.48rem;
-    background: rgba(9, 9, 12, 0.78);
+    background: rgba(9, 9, 12, 0.84);
     color: var(--tvst-overlay-accent);
     border-color: color-mix(in srgb, var(--tvst-overlay-accent) 55%, transparent);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
 }
 
 .tvst-trending-poster .tvst-add-btn svg {
@@ -2656,9 +2643,7 @@ summary:focus-visible,
     width: 2.75rem;
     height: 2.75rem;
     border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(10, 10, 14, 0.62);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(10, 10, 14, 0.76);
     color: #fff;
     border-radius: 50%;
     display: inline-flex;
@@ -2709,9 +2694,7 @@ summary:focus-visible,
     width: 2.75rem;
     height: 2.75rem;
     border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(10, 10, 14, 0.62);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(10, 10, 14, 0.76);
     color: #fff;
     border-radius: 50%;
     display: inline-flex;
@@ -3362,6 +3345,19 @@ summary:focus-visible,
     margin-top: 0.5rem;
 }
 
+.tvst-hero-genres {
+    margin: 0.32rem 0 0;
+    font-size: 0.78rem;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    color: var(--tvst-text-secondary);
+}
+
+.tvst-hero-genres.hidden {
+    display: none;
+}
+
 .tvst-hero-remaining {
     margin: 0.38rem 0 0;
     font-size: 0.74rem;
@@ -3436,9 +3432,7 @@ summary:focus-visible,
 .tvst-detail-tabs {
     display: flex;
     border-bottom: 1px solid var(--tvst-border);
-    background: var(--tvst-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--tvst-glass-solid);
     position: sticky;
     top: 0;
     z-index: 10;
@@ -3818,9 +3812,298 @@ summary:focus-visible,
     width: 1.95rem;
     height: 1.95rem;
     border-radius: 0.5rem;
-    background: rgba(10, 10, 14, 0.78);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(10, 10, 14, 0.84);
+}
+
+/* ── Custom Title Tags (Detail Modal) ── */
+.tvst-tags-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.65rem;
+}
+
+.tvst-tags-head h3 {
+    margin: 0;
+}
+
+.tvst-tags-count {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--tvst-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.tvst-tags-active {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 0.75rem;
+}
+
+.tvst-user-tag-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    min-height: 2.5rem;
+    padding: 0.38rem 0.72rem 0.38rem 0.85rem;
+    border-radius: 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--tvst-accent) 44%, transparent);
+    background: var(--tvst-accent-soft);
+    color: var(--tvst-heading);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.tvst-user-tag-btn:hover {
+    border-color: var(--tvst-accent);
+    background: color-mix(in srgb, var(--tvst-accent) 22%, transparent);
+}
+
+.tvst-user-tag-x {
+    font-size: 1rem;
+    line-height: 1;
+    color: var(--tvst-muted);
+}
+
+.tvst-tag-input-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5rem;
+}
+
+.tvst-tag-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 2.6rem;
+}
+
+.tvst-tag-add-btn {
+    flex-shrink: 0;
+    min-height: 2.6rem;
+    padding: 0 1rem;
+    border-radius: 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--tvst-accent) 48%, transparent);
+    background: var(--tvst-accent-soft);
+    color: var(--tvst-accent);
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.tvst-tag-add-btn:hover {
+    background: var(--tvst-accent);
+    border-color: var(--tvst-accent);
+    color: var(--tvst-accent-contrast);
+}
+
+.tvst-tag-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.65rem;
+}
+
+.tvst-tag-suggestions.hidden {
+    display: none;
+}
+
+.tvst-tag-suggestions-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--tvst-subtle);
+    margin-right: 0.15rem;
+}
+
+.tvst-tag-suggestion-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.35rem;
+    padding: 0.3rem 0.72rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--tvst-border);
+    background: var(--tvst-surface-elevated);
+    color: var(--tvst-text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.tvst-tag-suggestion-btn:hover {
+    border-color: color-mix(in srgb, var(--tvst-accent) 50%, transparent);
+    background: var(--tvst-subtle-fill-hover);
+    color: var(--tvst-heading);
+}
+
+/* ── Interactive Saga / Collection Strip (Movie Detail) ── */
+.tvst-saga-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.65rem;
+}
+
+.tvst-saga-head h3 {
+    margin: 0;
+}
+
+.tvst-saga-progress {
+    flex-shrink: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--tvst-accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.tvst-saga-loading {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--tvst-muted);
+}
+
+.tvst-saga-rail {
+    display: flex;
+    gap: 0.75rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 0.15rem 0 0.45rem;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+
+.tvst-saga-rail::-webkit-scrollbar {
+    height: 0;
+    display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .tvst-saga-rail {
+        scrollbar-width: thin;
+        scrollbar-color: var(--tvst-scrollbar) transparent;
+    }
+
+    .tvst-saga-rail::-webkit-scrollbar {
+        height: 5px;
+        display: block;
+    }
+
+    .tvst-saga-rail::-webkit-scrollbar-thumb {
+        background: var(--tvst-scrollbar);
+        border-radius: 999px;
+    }
+}
+
+@media (min-width: 768px) {
+    .tvst-saga-rail {
+        gap: 0.85rem;
+    }
+}
+
+.tvst-saga-card {
+    flex: 0 0 8.25rem;
+    width: 8.25rem;
+    scroll-snap-align: start;
+    cursor: pointer;
+}
+
+.tvst-saga-card.is-current {
+    cursor: default;
+}
+
+@media (min-width: 768px) {
+    .tvst-saga-card {
+        flex: 0 0 9.5rem;
+        width: 9.5rem;
+    }
+}
+
+.tvst-saga-poster-wrap {
+    position: relative;
+    border-radius: 0.7rem;
+    overflow: hidden;
+    background: var(--tvst-surface-elevated);
+    border: 1px solid var(--tvst-border);
+    transition: border-color 0.2s var(--tvst-ease), box-shadow 0.2s var(--tvst-ease);
+}
+
+.tvst-saga-card.is-current .tvst-saga-poster-wrap {
+    border-color: var(--tvst-accent);
+    box-shadow: 0 0 0 1px var(--tvst-accent);
+}
+
+.tvst-saga-poster-wrap img,
+.tvst-saga-poster-wrap .tvst-rec-fallback {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    display: block;
+    border: none;
+    border-radius: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .tvst-saga-card:not(.is-current):hover .tvst-saga-poster-wrap {
+        border-color: var(--tvst-border-strong);
+    }
+}
+
+.tvst-saga-poster-wrap .tvst-add-btn {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.55rem;
+    background: rgba(10, 10, 14, 0.86);
+}
+
+.tvst-saga-state-mark {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.45rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tvst-saga-state-mark.is-watched {
+    background: rgba(22, 163, 74, 0.94);
+    color: #ffffff;
+}
+
+.tvst-saga-state-mark.is-pending {
+    background: rgba(15, 23, 42, 0.9);
+    color: #facc15;
+    border: 1px solid rgba(250, 204, 21, 0.45);
+}
+
+.tvst-saga-card-meta {
+    margin: 0.2rem 0 0;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--tvst-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.tvst-saga-card-meta.is-watched {
+    color: var(--tvst-success-fg);
+}
+
+.tvst-saga-card-meta.is-pending {
+    color: var(--tvst-accent);
 }
 
 .tvst-ep-section-title {
@@ -5733,9 +6016,7 @@ html[data-color-mode="light"] .tvst-switch-thumb {
     position: sticky;
     top: calc(var(--tvst-profile-tabs-h) - 1px);
     z-index: 40;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--tvst-glass-solid);
     padding: 0.6rem 0 0.55rem;
     margin-bottom: 0.75rem;
     border-bottom: 1px solid var(--tvst-border);
@@ -6178,9 +6459,7 @@ html[data-color-mode="light"] .tvst-switch-thumb {
     padding: 0.28rem 0.68rem;
     border-radius: 9999px;
     border: 1px solid color-mix(in srgb, var(--tvst-overlay-accent) 55%, transparent);
-    background: rgba(10, 10, 14, 0.72);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(10, 10, 14, 0.84);
     color: var(--tvst-overlay-accent);
     font-size: 0.7rem;
     font-weight: 800;
@@ -8807,9 +9086,7 @@ html[data-color-mode="light"] .tvst-reward-swatch.is-poster-preview {
     z-index: 35;
     margin: 0 -1rem;
     padding: 0.65rem 1rem 0.55rem;
-    background: var(--tvst-glass);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    background: var(--tvst-glass-solid);
     border-bottom: 1px solid var(--tvst-border);
 }
 
@@ -9034,9 +9311,7 @@ html[data-color-mode="light"] .tvst-reward-swatch.is-poster-preview {
     margin: -1.1rem -1.1rem 0;
     padding: 0.72rem 1.1rem 0.65rem;
     border-radius: 0.9rem 0.9rem 0 0;
-    background: color-mix(in srgb, var(--tvst-surface) 92%, transparent);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    background: var(--tvst-surface);
     border-bottom: 1px solid var(--tvst-border);
 }
 
@@ -9222,9 +9497,7 @@ html[data-color-mode="light"] .tvst-reward-swatch.is-poster-preview {
     padding: 0.12rem 0.42rem;
     border: 1.8px solid #f87171;
     border-radius: 0.25rem;
-    background: rgba(185, 28, 28, 0.5);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(185, 28, 28, 0.76);
     font-family: var(--tvst-font-mono);
     font-size: 0.54rem;
     font-weight: 900;
@@ -10880,8 +11153,7 @@ html[data-color-mode="light"] .tvst-reward-swatch.is-poster-preview {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(8, 8, 12, 0.56);
-    backdrop-filter: blur(4px);
+    background: rgba(8, 8, 12, 0.74);
     color: #ffffff;
     font-size: 0.82rem;
     font-weight: 700;
@@ -11323,9 +11595,6 @@ html[data-color-mode="light"] .tvst-reward-swatch.is-poster-preview {
     border-bottom-left-radius: 0.4rem;
     border-bottom-right-radius: 0.4rem;
     background: var(--tvst-surface-elevated);
-    background: color-mix(in srgb, var(--tvst-surface-elevated) 92%, transparent);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
     border-color: var(--tvst-border-strong);
     box-shadow: var(--tvst-card-shadow);
 }
@@ -12040,8 +12309,6 @@ html[data-color-mode="light"] .tvst-epchart-dot-sample.is-masked {
     border-radius: 0.75rem;
     border: 1px solid var(--tvst-hero-ring-border);
     background: var(--tvst-hero-ring-bg);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     box-shadow: var(--tvst-hero-ring-shadow);
 }
 

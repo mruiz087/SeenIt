@@ -89,16 +89,30 @@ export function extractDetailGenres(item) {
     if (!item || typeof item !== 'object') return [];
     const rawGenres = (Array.isArray(item.generos) && item.generos.length)
         ? item.generos
-        : (Array.isArray(item.genres) ? item.genres : []);
+        : (Array.isArray(item.genres) && item.genres.length
+            ? item.genres
+            : (Array.isArray(item.genre_ids) ? item.genre_ids : []));
 
     const set = new Set();
     for (const raw of rawGenres) {
+        if (typeof raw === 'number' || /^\d+$/.test(String(raw ?? ''))) {
+            const mapped = TMDB_SPANISH_GENRES[Number(raw)];
+            if (mapped) set.add(mapped);
+            continue;
+        }
         const id = typeof raw === 'object' && raw ? raw.id : null;
         const val = typeof raw === 'object' && raw ? (raw.name || raw.nombre) : raw;
         const clean = translateGenreToSpanish(val, id);
         if (clean) set.add(clean);
     }
     return [...set];
+}
+
+export function formatDetailHeaderGenres(item, max = 3) {
+    const genres = extractDetailGenres(item);
+    if (!genres.length) return '';
+    const limit = Math.max(1, Number(max) || 3);
+    return genres.slice(0, limit).join(' · ');
 }
 
 /**

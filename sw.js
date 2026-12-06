@@ -6,8 +6,13 @@
  * - APIs externas: red directa
  */
 
-const STATIC_CACHE = 'seenit-static-v0.121';
-const DYNAMIC_CACHE = 'seenit-dynamic-v0.121';
+const STATIC_CACHE = 'seenit-static-v0.122';
+const DYNAMIC_CACHE = 'seenit-dynamic-v0.122';
+const TMDB_IMAGE_CACHE = 'seenit-tmdb-images-v1';
+const TMDB_IMAGE_MAX_ENTRIES = 360;
+const TMDB_IMAGE_LRU_TOUCH_MS = 5 * 60 * 1000;
+const tmdbImageLastTouch = new Map();
+let tmdbImageTrimPromise = null;
 
 const STATIC_FILES = [
     './',
@@ -18,6 +23,8 @@ const STATIC_FILES = [
     './src/main.js',
     './src/app/runtime.js',
     './src/app/incremental-grid.js',
+    './src/app/dom-reconcile.js',
+    './src/app/provider-queue.js',
     './src/app/focus-manager.js',
     './src/app/skeletons.js',
     './src/core/normalizers.js',
@@ -116,7 +123,7 @@ self.addEventListener('activate', (event) => {
         Promise.all([
             caches.keys().then((cacheNames) => Promise.all(
                 cacheNames.map((cacheName) => {
-                    if (cacheName !== STATIC_CACHE && cacheName !== DYNAMIC_CACHE) {
+                    if (cacheName !== STATIC_CACHE && cacheName !== DYNAMIC_CACHE && cacheName !== TMDB_IMAGE_CACHE) {
                         console.log('[SW] Eliminando caché antigua:', cacheName);
                         return caches.delete(cacheName);
                     }
@@ -136,8 +143,12 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    if (url.origin.includes('image.tmdb.org')) {
+        event.respondWith(tmdbImageCacheFirstStrategy(event.request, event));
+        return;
+    }
+
     if (url.origin.includes('api.themoviedb.org')
-        || url.origin.includes('image.tmdb.org')
         || url.origin.includes('googleapis.com')
         || url.origin.includes('accounts.google.com')) {
         event.respondWith(fetch(event.request));
@@ -226,6 +237,84 @@ async function fetchAndCache(request, cacheName) {
         cache.put(request, response.clone());
     }
     return response;
+}
+
+async function touchTmdbImageLru(cache, request, clonedResponse) {
+    try {
+        await cache.delete(request);
+        await cache.put(request, clonedResponse);
+    } catch (_) {
+        /* ignore */
+    }
+}
+
+async function trimTmdbImageCache(cache) {
+    if (tmdbImageTrimPromise) return tmdbImageTrimPromise;
+    tmdbImageTrimPromise = (async () => {
+        try {
+            const keys = await cache.keys();
+            const overflow = keys.length - TMDB_IMAGE_MAX_ENTRIES;
+            if (overflow > 0) {
+                const toDelete = keys.slice(0, overflow);
+                await Promise.all(toDelete.map((req) => {
+                    tmdbImageLastTouch.delete(req.url);
+                    return cache.delete(req);
+                }));
+            }
+        } catch (_) {
+            /* ignore */
+        } finally {
+            tmdbImageTrimPromise = null;
+        }
+    })();
+    return tmdbImageTrimPromise;
+}
+
+async function putAndTrimTmdbImage(cache, request, clonedResponse) {
+    try {
+        await cache.put(request, clonedResponse);
+        await trimTmdbImageCache(cache);
+    } catch (_) {
+        /* ignore */
+    }
+}
+
+async function tmdbImageCacheFirstStrategy(request, event) {
+    try {
+        const cache = await caches.open(TMDB_IMAGE_CACHE);
+        const cachedResponse = await cache.match(request);
+        if (cachedResponse) {
+            const now = Date.now();
+            const prevTouch = tmdbImageLastTouch.get(request.url) || 0;
+            if (now - prevTouch > TMDB_IMAGE_LRU_TOUCH_MS) {
+                tmdbImageLastTouch.set(request.url, now);
+                const lruClone = cachedResponse.clone();
+                const touchPromise = touchTmdbImageLru(cache, request, lruClone);
+                if (typeof event?.waitUntil === 'function') {
+                    event.waitUntil(touchPromise);
+                }
+            }
+            return cachedResponse;
+        }
+
+        const networkResponse = await fetch(request);
+        if (networkResponse && (networkResponse.ok || networkResponse.type === 'opaque')) {
+            tmdbImageLastTouch.set(request.url, Date.now());
+            const cacheClone = networkResponse.clone();
+            const writePromise = putAndTrimTmdbImage(cache, request, cacheClone);
+            if (typeof event?.waitUntil === 'function') {
+                event.waitUntil(writePromise);
+            }
+        }
+        return networkResponse;
+    } catch (_) {
+        try {
+            const cache = await caches.open(TMDB_IMAGE_CACHE);
+            const fallback = await cache.match(request);
+            if (fallback) return fallback;
+        } catch (__) { /* ignore */ }
+        return new Response('', { status: 504, statusText: 'Gateway Timeout' });
+    }
 }
 
 // ============================================
@@ -421,6 +510,11 @@ self.addEventListener('message', (event) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'SKIP_WAITING') {
         self.skipWaiting();
+        return;
+    }
+    if (msg.type === 'CLEAR_TMDB_IMAGE_CACHE') {
+        tmdbImageLastTouch.clear();
+        event.waitUntil(caches.delete(TMDB_IMAGE_CACHE));
         return;
     }
     if (msg.type === 'SYNC_NOTIF_SCHEDULE' && msg.payload) {

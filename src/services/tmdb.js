@@ -87,13 +87,18 @@ const SESSION_TRENDING_TTL_MS = 15 * 60 * 1000;
 const TMDB_IDB_NAME = 'seenit_tmdb_cache_db';
 const TMDB_IDB_LEGACY_STORE = 'seasons';
 const TMDB_IDB_ITEM_STORE = 'season_items';
-const TMDB_IDB_VERSION = 2;
+const TMDB_IDB_API_STORE = 'api_cache';
+const TMDB_IDB_VERSION = 3;
 const TMDB_IDB_MAX_ITEMS = 1500;
+const TMDB_IDB_API_MAX_ITEMS = 800;
+const TMDB_API_CACHE_LONG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TMDB_API_CACHE_MED_TTL_MS = 24 * 60 * 60 * 1000;
 const TMDB_MAX_CONCURRENT_REQUESTS = 6;
 const TMDB_APPEND_SEASON_CHUNK_SIZE = 20;
 
 let tmdbIdbPromise = null;
 let seasonPruneScheduled = false;
+let apiPruneScheduled = false;
 let activeTmdbRequests = 0;
 const tmdbRequestQueue = [];
 
@@ -171,6 +176,9 @@ function openTmdbIdb() {
                 }
                 if (!db.objectStoreNames.contains(TMDB_IDB_ITEM_STORE)) {
                     db.createObjectStore(TMDB_IDB_ITEM_STORE);
+                }
+                if (!db.objectStoreNames.contains(TMDB_IDB_API_STORE)) {
+                    db.createObjectStore(TMDB_IDB_API_STORE);
                 }
             };
             req.onsuccess = () => resolve(req.result);
@@ -350,7 +358,143 @@ async function loadSeasonCacheFromStorage() {
     }
 }
 
-const seasonCacheReadyPromise = loadSeasonCacheFromStorage();
+function schedulePruneApiCacheIdb() {
+    if (apiPruneScheduled) return;
+    apiPruneScheduled = true;
+    setTimeout(async () => {
+        apiPruneScheduled = false;
+        try {
+            const db = await openTmdbIdb();
+            if (!db || !db.objectStoreNames.contains(TMDB_IDB_API_STORE)) return;
+            const records = await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(TMDB_IDB_API_STORE, 'readonly');
+                    const store = tx.objectStore(TMDB_IDB_API_STORE);
+                    const keysReq = store.getAllKeys();
+                    const valsReq = store.getAll();
+                    tx.oncomplete = () => {
+                        const keys = keysReq.result || [];
+                        const vals = valsReq.result || [];
+                        resolve(keys.map((key, idx) => ({
+                            key,
+                            savedAt: Number(vals[idx]?.savedAt) || 0,
+                            expiresAt: Number(vals[idx]?.expiresAt) || 0,
+                        })));
+                    };
+                    tx.onerror = () => resolve([]);
+                } catch (_) {
+                    resolve([]);
+                }
+            });
+            const now = Date.now();
+            const expiredKeys = records
+                .filter(r => !r.expiresAt || now > r.expiresAt)
+                .map(r => r.key);
+            const fresh = records
+                .filter(r => r.expiresAt && now <= r.expiresAt)
+                .sort((a, b) => a.savedAt - b.savedAt);
+            const overflowCount = Math.max(0, fresh.length - TMDB_IDB_API_MAX_ITEMS);
+            const keysToDelete = [
+                ...expiredKeys,
+                ...fresh.slice(0, overflowCount).map(r => r.key),
+            ];
+            if (!keysToDelete.length) return;
+            const tx = db.transaction(TMDB_IDB_API_STORE, 'readwrite');
+            const store = tx.objectStore(TMDB_IDB_API_STORE);
+            keysToDelete.forEach(k => store.delete(k));
+        } catch (_) { /* ignore */ }
+    }, 5000);
+}
+
+function writeApiCacheIdb(storeKey, data, ttlMs = TMDB_API_CACHE_MED_TTL_MS) {
+    if (!storeKey || data === undefined) return;
+    void openTmdbIdb().then((db) => {
+        if (!db || !db.objectStoreNames.contains(TMDB_IDB_API_STORE)) return;
+        const now = Date.now();
+        try {
+            const tx = db.transaction(TMDB_IDB_API_STORE, 'readwrite');
+            tx.objectStore(TMDB_IDB_API_STORE).put({
+                savedAt: now,
+                expiresAt: now + ttlMs,
+                data,
+            }, storeKey);
+            schedulePruneApiCacheIdb();
+        } catch (_) { /* ignore */ }
+    });
+}
+
+function hydrateApiCacheEntry(key, data) {
+    if (key.startsWith('genres:')) {
+        const type = key.slice('genres:'.length);
+        if (!genresCache.has(type) && Array.isArray(data)) {
+            setTimedCache(genresCache, type, data, 10);
+        }
+    } else if (key.startsWith('dir:')) {
+        const cacheKey = key.slice('dir:'.length);
+        if (!providerDirectoryCache.has(cacheKey) && Array.isArray(data)) {
+            setTimedCache(providerDirectoryCache, cacheKey, data, 20);
+        }
+    } else if (key.startsWith('col:')) {
+        const cacheKey = key.slice('col:'.length);
+        if (!collectionDetailsCache.has(cacheKey) && data && typeof data === 'object') {
+            setTimedCache(collectionDetailsCache, cacheKey, data, 150);
+        }
+    } else if (key.startsWith('prov:')) {
+        const cacheKey = key.slice('prov:'.length);
+        if (!watchProvidersCache.has(cacheKey) && Array.isArray(data)) {
+            setTimedCache(watchProvidersCache, cacheKey, data, 300);
+        }
+    } else if (key.startsWith('movie:')) {
+        const cacheKey = key.slice('movie:'.length);
+        if (!movieDetailsCache.has(cacheKey) && data && typeof data === 'object') {
+            setTimedCache(movieDetailsCache, cacheKey, data, 150);
+        }
+    } else if (key.startsWith('tv:')) {
+        const cacheKey = key.slice('tv:'.length);
+        if (!tvDetailsCache.has(cacheKey) && data && typeof data === 'object') {
+            setTimedCache(tvDetailsCache, cacheKey, data, 150);
+        }
+    }
+}
+
+async function loadApiCacheFromStorage() {
+    try {
+        const db = await openTmdbIdb();
+        if (!db || !db.objectStoreNames.contains(TMDB_IDB_API_STORE)) return;
+        const loaded = await new Promise((resolve) => {
+            try {
+                const tx = db.transaction(TMDB_IDB_API_STORE, 'readonly');
+                const store = tx.objectStore(TMDB_IDB_API_STORE);
+                const keysReq = store.getAllKeys();
+                const valsReq = store.getAll();
+                tx.oncomplete = () => resolve({ keys: keysReq.result || [], vals: valsReq.result || [] });
+                tx.onerror = () => resolve({ keys: [], vals: [] });
+            } catch (_) {
+                resolve({ keys: [], vals: [] });
+            }
+        });
+        const now = Date.now();
+        let hydratedCount = 0;
+        for (let i = 0; i < loaded.keys.length; i += 1) {
+            const key = String(loaded.keys[i]);
+            const entry = loaded.vals[i];
+            if (entry?.expiresAt && now <= Number(entry.expiresAt) && entry.data !== undefined) {
+                hydrateApiCacheEntry(key, entry.data);
+                hydratedCount += 1;
+            }
+        }
+        if (hydratedCount) {
+            console.log(`[TMDB] Caché de metadatos restaurada desde IndexedDB (${hydratedCount})`);
+        }
+    } catch (error) {
+        console.warn('[TMDB] No se pudo leer caché API de IndexedDB:', error);
+    }
+}
+
+const seasonCacheReadyPromise = Promise.all([
+    loadSeasonCacheFromStorage(),
+    loadApiCacheFromStorage(),
+]);
 
 // ============================================
 // FUNCIONES AUXILIARES
@@ -651,6 +795,7 @@ async function getMovieDetails(id) {
                 country,
             }, 300);
         }
+        writeApiCacheIdb(`movie:${cacheKey}`, normalized, TMDB_API_CACHE_MED_TTL_MS);
         return normalized;
     } catch (error) {
         console.error('[TMDB] Error obteniendo detalles de película:', error);
@@ -678,7 +823,7 @@ async function getMovieFilterMeta(id) {
         const response = await fetchTMDB(`/movie/${id}`);
         const meta = {
             id_tmdb: response.id,
-            generos: response.genres?.map(g => g.name) || [],
+            generos: (response.genres || []).map(g => TMDB_SPANISH_GENRES[Number(g?.id)] || TMDB_SPANISH_GENRES[String(g?.name || '').trim().toLowerCase()] || g?.name).filter(Boolean),
             runtime: Number(response.runtime) || null,
             paises: extractCountryCodesFromTmdb(response),
             coleccion: extractCollectionFromTmdb(response),
@@ -730,6 +875,7 @@ async function getTVDetails(id) {
         if (Array.isArray(normalized.videos)) {
             setTimedCache(videosCache, `tv:${id}`, normalized.videos, 300);
         }
+        writeApiCacheIdb(`tv:${cacheKey}`, normalized, TMDB_API_CACHE_MED_TTL_MS);
         return normalized;
     } catch (error) {
         console.error('[TMDB] Error obteniendo detalles de serie:', error);
@@ -1081,7 +1227,7 @@ function normalizeMovieData(data) {
         tipo: 'movie',
         fecha_estreno: regionalDate,
         ...(data?.release_dates ? { release_date_country: country } : {}),
-        generos: data.genres?.map(g => g.name) || [],
+        generos: (data.genres || []).map(g => TMDB_SPANISH_GENRES[Number(g?.id)] || TMDB_SPANISH_GENRES[String(g?.name || '').trim().toLowerCase()] || g?.name).filter(Boolean),
         paises: extractCountryCodesFromTmdb(data),
         coleccion: extractCollectionFromTmdb(data),
         overview: data.overview,
@@ -1125,7 +1271,7 @@ function normalizeTVData(data) {
         estado: 'pending',
         tipo: 'tv',
         fecha_estreno: data.first_air_date || seasons.find(s => s.season_number === 1)?.air_date || seasons[0]?.air_date || null,
-        generos: data.genres?.map(g => g.name) || [],
+        generos: (data.genres || []).map(g => TMDB_SPANISH_GENRES[Number(g?.id)] || TMDB_SPANISH_GENRES[String(g?.name || '').trim().toLowerCase()] || g?.name).filter(Boolean),
         paises: extractCountryCodesFromTmdb(data),
         overview: data.overview,
         vote_average: data.vote_average,
@@ -1170,6 +1316,12 @@ function normalizeTVData(data) {
 }
 
 function normalizeSearchResult(item) {
+    const genreIds = Array.isArray(item.genre_ids)
+        ? item.genre_ids.map(Number).filter(n => Number.isFinite(n) && n > 0)
+        : [];
+    const generos = Array.isArray(item.genres) && item.genres.length
+        ? item.genres.map(g => TMDB_SPANISH_GENRES[Number(g?.id)] || TMDB_SPANISH_GENRES[String(g?.name || '').trim().toLowerCase()] || g?.name).filter(Boolean)
+        : genreIds.map(id => TMDB_SPANISH_GENRES[id]).filter(Boolean);
     const baseData = {
         id_tmdb: item.id,
         portada: getImageUrl(item.poster_path, 'w500'),
@@ -1178,6 +1330,8 @@ function normalizeSearchResult(item) {
         popularity: item.popularity,
         vote_count: item.vote_count,
         overview: item.overview,
+        genre_ids: genreIds,
+        generos,
     };
 
     if (item.media_type === 'movie' || (!item.media_type && item.title)) {
@@ -1224,10 +1378,12 @@ async function getWatchProviders(type, id) {
         const response = await fetchTMDB(`/${type}/${id}/watch/providers`);
         const deduped = extractWatchProvidersFromResponse(response, country);
         setTimedCache(watchProvidersCache, cacheKey, deduped, 300);
+        writeApiCacheIdb(`prov:${cacheKey}`, deduped, TMDB_API_CACHE_MED_TTL_MS);
         return deduped;
     } catch (error) {
         if (error?.status === 404) {
             setTimedCache(watchProvidersCache, cacheKey, [], 300);
+            writeApiCacheIdb(`prov:${cacheKey}`, [], TMDB_API_CACHE_MED_TTL_MS);
             return [];
         }
         console.error('[TMDB] Error obteniendo proveedores:', error);
@@ -1276,6 +1432,14 @@ function clearWatchProvidersCache() {
     collectionDetailsCache.clear();
     providerDirectoryCache.clear();
     discoverCache.clear();
+    void openTmdbIdb().then((db) => {
+        if (!db || !db.objectStoreNames.contains(TMDB_IDB_API_STORE)) return;
+        try {
+            db.transaction(TMDB_IDB_API_STORE, 'readwrite')
+                .objectStore(TMDB_IDB_API_STORE)
+                .clear();
+        } catch (_) { /* ignore */ }
+    });
 }
 
 function resetTmdbCachesForTests() {
@@ -1290,6 +1454,12 @@ function resetTmdbCachesForTests() {
     trendingCache.clear();
     genresCache.clear();
     inflightTmdbFetch.clear();
+}
+
+function getCachedCollectionDetails(collectionId) {
+    const safeId = Number(collectionId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return null;
+    return getTimedCache(collectionDetailsCache, String(safeId), SESSION_DETAIL_TTL_MS) || null;
 }
 
 async function getCollectionDetails(collectionId) {
@@ -1322,6 +1492,7 @@ async function getCollectionDetails(collectionId) {
             parts,
         };
         setTimedCache(collectionDetailsCache, cacheKey, normalized, 150);
+        writeApiCacheIdb(`col:${cacheKey}`, normalized, TMDB_API_CACHE_LONG_TTL_MS);
         return normalized;
     } catch (error) {
         if (error?.status === 404) {
@@ -1558,6 +1729,7 @@ async function getGenres(mediaType = 'tv', options = {}) {
             })
             .sort((a, b) => a.name.localeCompare(b.name, 'es'));
         setTimedCache(genresCache, type, list, 10);
+        writeApiCacheIdb(`genres:${type}`, list, TMDB_API_CACHE_LONG_TTL_MS);
         return list;
     } catch (error) {
         if (error?.name !== 'AbortError') {
@@ -1584,6 +1756,7 @@ async function getWatchProviderDirectory(mediaType = 'tv', countryCode = getPref
                 normalizedKey: normalizeProviderKey(p.provider_name),
             }));
         setTimedCache(providerDirectoryCache, cacheKey, list, 20);
+        writeApiCacheIdb(`dir:${cacheKey}`, list, TMDB_API_CACHE_LONG_TTL_MS);
         return list;
     } catch (error) {
         if (error?.name !== 'AbortError') {
@@ -1752,6 +1925,7 @@ const TMDBService = {
     getWatchProviders,
     getMovieRegionalReleaseDate,
     extractRegionalReleaseDate,
+    getCachedCollectionDetails,
     getCollectionDetails,
     clearWatchProvidersCache,
     getTitleVideos,
@@ -1792,6 +1966,7 @@ if (typeof window !== 'undefined') {
     window.getWatchProviders = getWatchProviders;
     window.getMovieRegionalReleaseDate = getMovieRegionalReleaseDate;
     window.extractRegionalReleaseDate = extractRegionalReleaseDate;
+    window.getCachedCollectionDetails = getCachedCollectionDetails;
     window.getCollectionDetails = getCollectionDetails;
     window.clearWatchProvidersCache = clearWatchProvidersCache;
     window.getTitleVideos = getTitleVideos;
@@ -1836,6 +2011,7 @@ export {
     getWatchProviders,
     getMovieRegionalReleaseDate,
     extractRegionalReleaseDate,
+    getCachedCollectionDetails,
     getCollectionDetails,
     clearWatchProvidersCache,
     resetTmdbCachesForTests,

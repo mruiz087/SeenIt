@@ -50,7 +50,11 @@ function formatDriveError(error) {
 const SCOPES = 'https://www.googleapis.com/auth/drive.file';
 const DATA_FILE_NAME = 'tv_showtime_data.json';
 const DRIVE_TOKEN_STORAGE_KEY = 'seenit_drive_token';
+const DRIVE_HINT_STORAGE_KEY = 'seenit_drive_hint';
+const DRIVE_FILE_CACHE_KEY = 'seenit_drive_file_map';
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const PROACTIVE_RENEW_WINDOW_MS = 12 * 60 * 1000;
+const SILENT_RENEW_COOLDOWN_MS = 3 * 60 * 1000;
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 
 let tokenClient = null;
@@ -58,6 +62,7 @@ let gisInited = false;
 let accessToken = null;
 let tokenExpiresAt = 0;
 let dataFileId = null;
+let currentUserCacheKey = '';
 let renewPromise = null;
 let gisLoadPromise = null;
 let pendingTokenResolve = null;
@@ -65,6 +70,7 @@ let pendingTokenReject = null;
 let pendingTokenTimer = null;
 let pendingTokenIsSilent = false;
 let findOrCreatePromise = null;
+let silentRenewCooldownUntil = 0;
 
 function isDriveServiceReady() {
     return Boolean(gisInited && tokenClient);
@@ -103,9 +109,83 @@ async function initDriveService() {
     console.log('[Drive] Servicio inicializado');
 }
 
+function getDriveLoginHint() {
+    if (typeof localStorage === 'undefined') return '';
+    try {
+        return String(localStorage.getItem(DRIVE_HINT_STORAGE_KEY) || '').trim();
+    } catch (_) {
+        return '';
+    }
+}
+
+function setDriveLoginHint(email) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const clean = String(email || '').trim();
+        if (clean) localStorage.setItem(DRIVE_HINT_STORAGE_KEY, clean);
+        else localStorage.removeItem(DRIVE_HINT_STORAGE_KEY);
+    } catch (_) { /* ignore */ }
+}
+
+function clearDriveLoginHint() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        localStorage.removeItem(DRIVE_HINT_STORAGE_KEY);
+    } catch (_) { /* ignore */ }
+}
+
+function readDriveFileMap() {
+    if (typeof localStorage === 'undefined') return {};
+    try {
+        const raw = localStorage.getItem(DRIVE_FILE_CACHE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function writeDriveFileMap(map) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const entries = Object.entries(map || {}).slice(-10);
+        localStorage.setItem(DRIVE_FILE_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    } catch (_) { /* ignore */ }
+}
+
+function setDriveCacheNamespace(userId) {
+    const clean = String(userId || '').trim();
+    currentUserCacheKey = clean;
+    if (!clean) {
+        dataFileId = null;
+        return;
+    }
+    const map = readDriveFileMap();
+    const cachedId = map[clean];
+    dataFileId = typeof cachedId === 'string' && cachedId ? cachedId : null;
+}
+
+function persistDataFileId(fileId) {
+    if (!currentUserCacheKey || !fileId) return;
+    const map = readDriveFileMap();
+    map[currentUserCacheKey] = String(fileId);
+    writeDriveFileMap(map);
+}
+
+function clearPersistedDataFileId(userId = currentUserCacheKey) {
+    const clean = String(userId || '').trim();
+    if (!clean) return;
+    const map = readDriveFileMap();
+    if (Object.prototype.hasOwnProperty.call(map, clean)) {
+        delete map[clean];
+        writeDriveFileMap(map);
+    }
+}
+
 function persistDriveToken(token, expiresIn = 3600) {
     const expiresAt = Date.now() + ((expiresIn || 3600) * 1000);
     tokenExpiresAt = expiresAt;
+    silentRenewCooldownUntil = 0;
     if (typeof localStorage !== 'undefined') {
         localStorage.setItem(DRIVE_TOKEN_STORAGE_KEY, JSON.stringify({
             accessToken: token,
@@ -138,6 +218,10 @@ function getPersistedDriveTokenRaw() {
 
 function isTokenFresh(marginMs = TOKEN_REFRESH_MARGIN_MS) {
     return Boolean(accessToken && tokenExpiresAt && Date.now() < (tokenExpiresAt - marginMs));
+}
+
+function isTokenNearExpiry(windowMs = PROACTIVE_RENEW_WINDOW_MS) {
+    return !isTokenFresh(windowMs);
 }
 
 async function restoreAccessToken() {
@@ -284,7 +368,12 @@ function requestAccessToken(prompt) {
         }, isSilent ? 6000 : 120000);
 
         try {
-            tokenClient.requestAccessToken({ prompt: prompt ?? '' });
+            const reqOptions = { prompt: prompt ?? '' };
+            const hint = getDriveLoginHint();
+            if (hint && prompt !== 'select_account') {
+                reqOptions.hint = hint;
+            }
+            tokenClient.requestAccessToken(reqOptions);
         } catch (error) {
             console.error('[Drive] Error iniciando autenticación:', error);
             const rejectFn = pendingTokenReject;
@@ -340,15 +429,85 @@ async function ensureValidAccessToken(options = {}) {
     return renewPromise;
 }
 
+function isSilentRefreshBlockedError(err) {
+    const msg = formatDriveError(err).toLowerCase();
+    return msg.includes('popup_failed')
+        || msg.includes('popup_closed')
+        || msg.includes('interaction_required')
+        || msg.includes('consent_required')
+        || msg.includes('login_required')
+        || msg.includes('silent_timeout')
+        || msg.includes('access_denied');
+}
+
+function isTransientDriveError(error) {
+    if (!error) return false;
+    const status = Number(error?.status || error?.result?.error?.code || 0);
+    if (status === 429 || status >= 500) return true;
+    if (!status && error?.code !== 'USER_ACTIVATION_REQUIRED' && error?.code !== 'CONFIG_MISSING') {
+        const msg = formatDriveError(error).toLowerCase();
+        return error.name === 'TypeError'
+            || msg.includes('network')
+            || msg.includes('failed to fetch')
+            || msg.includes('timeout')
+            || msg.includes('load failed');
+    }
+    return false;
+}
+
+function isAuthDriveError(error) {
+    if (!error) return false;
+    const status = Number(error?.status || error?.result?.error?.code || 0);
+    return status === 401 || status === 403 || error?.code === 'USER_ACTIVATION_REQUIRED';
+}
+
+async function trySilentTokenRefresh({ force = false } = {}) {
+    if (!hasGoogleConfig() || !isDriveServiceReady()) return false;
+    if (!force && !isTokenNearExpiry()) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (!hasUserActivationForPopup()) return false;
+    if (!force && Date.now() < silentRenewCooldownUntil) return false;
+
+    if (renewPromise) {
+        try {
+            await renewPromise;
+            return isAuthenticated();
+        } catch (_) {
+            return false;
+        }
+    }
+
+    renewPromise = (async () => {
+        try {
+            return await requestAccessToken('none');
+        } finally {
+            renewPromise = null;
+        }
+    })();
+
+    try {
+        await renewPromise;
+        silentRenewCooldownUntil = 0;
+        return isAuthenticated();
+    } catch (err) {
+        if (isSilentRefreshBlockedError(err)) {
+            silentRenewCooldownUntil = Date.now() + SILENT_RENEW_COOLDOWN_MS;
+        }
+        return false;
+    }
+}
+
 async function authenticate(options = {}) {
     if (!gisInited || !tokenClient) {
         throw new Error('Servicio no inicializado. Llama a initDriveService() primero.');
     }
-    return ensureValidAccessToken({
+    const resp = await ensureValidAccessToken({
         interactive: true,
         prompt: typeof options?.prompt === 'string' ? options.prompt : '',
         force: Boolean(options?.force),
     });
+    silentRenewCooldownUntil = 0;
+    return resp;
 }
 
 function signOut() {
@@ -363,14 +522,19 @@ function signOut() {
         } catch (_) { /* ignore */ }
     }
     accessToken = null;
-    dataFileId = null;
-    findOrCreatePromise = null;
+    silentRenewCooldownUntil = 0;
+    resetDriveDataFileCache(true);
+    currentUserCacheKey = '';
+    clearDriveLoginHint();
     clearPersistedDriveToken();
 }
 
-function resetDriveDataFileCache() {
+function resetDriveDataFileCache(clearPersisted = false) {
     dataFileId = null;
     findOrCreatePromise = null;
+    if (clearPersisted) {
+        clearPersistedDataFileId(currentUserCacheKey);
+    }
 }
 
 function resetDriveStateForTests() {
@@ -380,25 +544,44 @@ function resetDriveStateForTests() {
     accessToken = null;
     tokenExpiresAt = 0;
     dataFileId = null;
+    currentUserCacheKey = '';
     renewPromise = null;
     gisLoadPromise = null;
     findOrCreatePromise = null;
+    silentRenewCooldownUntil = 0;
 }
 
 function isAuthenticated() {
     return Boolean(accessToken) && Date.now() < tokenExpiresAt;
 }
 
-async function driveFetch(url, options = {}) {
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            ...(options.headers || {}),
-            Authorization: `Bearer ${accessToken}`,
-        },
-    });
+function waitMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function driveFetch(url, options = {}, retryAttempt = 0) {
+    let response;
+    try {
+        response = await fetch(url, {
+            ...options,
+            headers: {
+                ...(options.headers || {}),
+                Authorization: `Bearer ${accessToken}`,
+            },
+        });
+    } catch (netErr) {
+        if (retryAttempt < 1 && !options.keepalive) {
+            await waitMs(450);
+            return driveFetch(url, options, retryAttempt + 1);
+        }
+        throw netErr;
+    }
 
     if (!response.ok) {
+        if (retryAttempt < 1 && !options.keepalive && (response.status === 429 || response.status >= 500)) {
+            await waitMs(450);
+            return driveFetch(url, options, retryAttempt + 1);
+        }
         let detail = '';
         try {
             const body = await response.json();
@@ -452,6 +635,7 @@ async function findOrCreateDataFile() {
         const files = data.files || [];
         if (files.length > 0) {
             dataFileId = files[0].id;
+            persistDataFileId(dataFileId);
             console.log('[Drive] Archivo encontrado:', dataFileId);
             return dataFileId;
         }
@@ -487,6 +671,7 @@ async function createDataFile() {
 
     const result = await response.json();
     dataFileId = result.id;
+    persistDataFileId(dataFileId);
     console.log('[Drive] Archivo creado:', dataFileId);
     return dataFileId;
 }
@@ -497,7 +682,18 @@ async function loadUserData() {
             await findOrCreateDataFile();
         }
 
-        const raw = await driveFetch(`${DRIVE_API}/files/${dataFileId}?alt=media`);
+        let raw;
+        try {
+            raw = await driveFetch(`${DRIVE_API}/files/${dataFileId}?alt=media`);
+        } catch (err) {
+            if (err?.status === 404) {
+                resetDriveDataFileCache(true);
+                await findOrCreateDataFile();
+                raw = await driveFetch(`${DRIVE_API}/files/${dataFileId}?alt=media`);
+            } else {
+                throw err;
+            }
+        }
         const data = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
         data.movies = data.movies || [];
         data.shows = data.shows || [];
@@ -505,6 +701,37 @@ async function loadUserData() {
         console.log('[Drive] Datos cargados');
         return data;
     });
+}
+
+async function patchDriveFile(multipart, payloadJson, metadataJson, options = {}) {
+    const response = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${dataFileId}?uploadType=multipart`,
+        multipart.keepalive ? {
+            method: 'PATCH',
+            keepalive: true,
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': `multipart/related; boundary=${multipart.boundary}`,
+            },
+            body: multipart.body,
+        } : (() => {
+            const form = new FormData();
+            form.append('metadata', new Blob([metadataJson], { type: 'application/json' }));
+            form.append('file', new Blob([payloadJson], { type: 'application/json' }));
+            return {
+                method: 'PATCH',
+                headers: { Authorization: `Bearer ${accessToken}` },
+                body: form,
+            };
+        })(),
+    );
+
+    if (!response.ok) {
+        const err = new Error(`Error guardando archivo en Drive (${response.status})`);
+        err.status = response.status;
+        throw err;
+    }
+    return true;
 }
 
 async function saveUserData(data, options = {}) {
@@ -526,6 +753,7 @@ async function saveUserData(data, options = {}) {
         });
         const payloadJson = JSON.stringify(data, null, 2);
 
+        let multipart = { keepalive: false };
         if (options.keepalive) {
             const boundary = `seenit_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
             const multipartBody = [
@@ -539,43 +767,24 @@ async function saveUserData(data, options = {}) {
                 payloadJson,
                 `--${boundary}--`,
             ].join('\r\n');
-
             if (new TextEncoder().encode(multipartBody).length <= 60 * 1024) {
-                const response = await fetch(
-                    `https://www.googleapis.com/upload/drive/v3/files/${dataFileId}?uploadType=multipart`,
-                    {
-                        method: 'PATCH',
-                        keepalive: true,
-                        headers: {
-                            Authorization: `Bearer ${accessToken}`,
-                            'Content-Type': `multipart/related; boundary=${boundary}`,
-                        },
-                        body: multipartBody,
-                    },
-                );
-                if (!response.ok) {
-                    throw new Error('Error guardando archivo en Drive');
-                }
-                console.log('[Drive] Datos guardados exitosamente');
-                return true;
+                multipart = { keepalive: true, boundary, body: multipartBody };
             }
         }
 
-        const form = new FormData();
-        form.append('metadata', new Blob([metadataJson], { type: 'application/json' }));
-        form.append('file', new Blob([payloadJson], { type: 'application/json' }));
-
-        const response = await fetch(
-            `https://www.googleapis.com/upload/drive/v3/files/${dataFileId}?uploadType=multipart`,
-            {
-                method: 'PATCH',
-                headers: { Authorization: `Bearer ${accessToken}` },
-                body: form,
-            },
-        );
-
-        if (!response.ok) {
-            throw new Error('Error guardando archivo en Drive');
+        try {
+            await patchDriveFile(multipart, payloadJson, metadataJson, options);
+        } catch (err) {
+            if (err?.status === 404) {
+                resetDriveDataFileCache(true);
+                await findOrCreateDataFile();
+                await patchDriveFile(multipart, payloadJson, metadataJson, options);
+            } else if (!multipart.keepalive && isTransientDriveError(err)) {
+                await waitMs(450);
+                await patchDriveFile(multipart, payloadJson, metadataJson, options);
+            } else {
+                throw err;
+            }
         }
 
         console.log('[Drive] Datos guardados exitosamente');
@@ -595,6 +804,14 @@ const DriveService = {
     isDriveServiceReady,
     authenticate,
     ensureValidAccessToken,
+    trySilentTokenRefresh,
+    isTokenNearExpiry,
+    setDriveLoginHint,
+    getDriveLoginHint,
+    clearDriveLoginHint,
+    setDriveCacheNamespace,
+    isTransientDriveError,
+    isAuthDriveError,
     signOut,
     isAuthenticated,
     loadUserData,
@@ -610,6 +827,14 @@ if (typeof window !== 'undefined') {
     window.isDriveServiceReady = isDriveServiceReady;
     window.authenticate = authenticate;
     window.ensureValidAccessToken = ensureValidAccessToken;
+    window.trySilentTokenRefresh = trySilentTokenRefresh;
+    window.isTokenNearExpiry = isTokenNearExpiry;
+    window.setDriveLoginHint = setDriveLoginHint;
+    window.getDriveLoginHint = getDriveLoginHint;
+    window.clearDriveLoginHint = clearDriveLoginHint;
+    window.setDriveCacheNamespace = setDriveCacheNamespace;
+    window.isTransientDriveError = isTransientDriveError;
+    window.isAuthDriveError = isAuthDriveError;
     window.signOut = signOut;
     window.isAuthenticated = isAuthenticated;
     window.hasGoogleConfig = hasGoogleConfig;
@@ -633,6 +858,14 @@ export {
     restoreAccessToken,
     authenticate,
     ensureValidAccessToken,
+    trySilentTokenRefresh,
+    isTokenNearExpiry,
+    setDriveLoginHint,
+    getDriveLoginHint,
+    clearDriveLoginHint,
+    setDriveCacheNamespace,
+    isTransientDriveError,
+    isAuthDriveError,
     signOut,
     isAuthenticated,
     loadUserData,

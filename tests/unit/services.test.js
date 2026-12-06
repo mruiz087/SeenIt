@@ -12,14 +12,23 @@ import {
 } from '../../src/services/tmdb.js';
 import {
     authenticate,
+    clearDriveLoginHint,
     ensureValidAccessToken,
     formatDriveError,
+    getDriveLoginHint,
     hasGoogleConfig,
     initDriveService,
     isAuthenticated,
+    isAuthDriveError,
+    isTokenNearExpiry,
+    isTransientDriveError,
+    loadUserData,
     persistDriveToken,
     resetDriveStateForTests,
     restoreAccessToken,
+    setDriveCacheNamespace,
+    setDriveLoginHint,
+    trySilentTokenRefresh,
 } from '../../src/services/drive.js';
 import {
     collectGroupedProviders,
@@ -430,5 +439,144 @@ describe('Drive ES module service', () => {
         expect(promptsSeen).toEqual(['select_account']);
         expect(resp.access_token).toBe('new-tok');
         expect(JSON.parse(localStorage.getItem('seenit_drive_token')).accessToken).toBe('new-tok');
+    });
+
+    it('sends login hint on silent/default auth but omits it on select_account', async () => {
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+        vi.stubGlobal('navigator', { userActivation: { isActive: true }, onLine: true });
+        setDriveLoginHint('cinefilo@example.com');
+        expect(getDriveLoginHint()).toBe('cinefilo@example.com');
+
+        const seenRequests = [];
+        vi.stubGlobal('google', {
+            accounts: {
+                oauth2: {
+                    initTokenClient: (cfg) => ({
+                        requestAccessToken: (opts) => {
+                            seenRequests.push({ prompt: opts.prompt, hint: opts.hint });
+                            cfg.callback({ access_token: `tok-${opts.prompt || 'default'}`, expires_in: 3600 });
+                        },
+                    }),
+                },
+            },
+        });
+
+        await initDriveService();
+        // Token cerca de expirar (< 12 min) dispara trySilentTokenRefresh con hint
+        persistDriveToken('expiring-tok', 300);
+        await restoreAccessToken();
+        expect(isTokenNearExpiry()).toBe(true);
+
+        const refreshed = await trySilentTokenRefresh();
+        expect(refreshed).toBe(true);
+        expect(seenRequests[0]).toEqual({ prompt: 'none', hint: 'cinefilo@example.com' });
+        expect(isTokenNearExpiry()).toBe(false);
+
+        await authenticate({ prompt: 'select_account', force: true });
+        expect(seenRequests[1]).toEqual({ prompt: 'select_account', hint: undefined });
+
+        clearDriveLoginHint();
+        expect(getDriveLoginHint()).toBe('');
+    });
+
+    it('enters cooldown when silent token refresh fails with interaction_required', async () => {
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+        vi.stubGlobal('navigator', { userActivation: { isActive: true }, onLine: true });
+
+        let requestCalls = 0;
+        vi.stubGlobal('google', {
+            accounts: {
+                oauth2: {
+                    initTokenClient: (cfg) => ({
+                        requestAccessToken: () => {
+                            requestCalls += 1;
+                            cfg.error_callback({ type: 'interaction_required' });
+                        },
+                    }),
+                },
+            },
+        });
+
+        await initDriveService();
+        const firstTry = await trySilentTokenRefresh();
+        const secondTry = await trySilentTokenRefresh();
+        expect(firstTry).toBe(false);
+        expect(secondTry).toBe(false);
+        expect(requestCalls).toBe(1);
+    });
+
+    it('caches dataFileId per user, recovers on 404, retries transient 503, and classifies errors', async () => {
+        globalThis.CONFIG_GOOGLE_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+        vi.stubGlobal('navigator', { userActivation: { isActive: false }, onLine: true });
+        vi.stubGlobal('google', {
+            accounts: {
+                oauth2: {
+                    initTokenClient: () => ({ requestAccessToken: () => {} }),
+                },
+            },
+        });
+        persistDriveToken('valid-tok', 3600);
+        await initDriveService();
+
+        // Pre-seed fileId en caché para el usuario u1 -> evita /files?q= inicialmente
+        localStorage.setItem('seenit_drive_file_map', JSON.stringify({ u1: 'stale-file-id' }));
+        setDriveCacheNamespace('u1');
+
+        const fetchedUrls = [];
+        let mediaAttempts = 0;
+        const fetchMock = vi.fn(async (url) => {
+            fetchedUrls.push(String(url));
+            const sUrl = String(url);
+            if (sUrl.includes('/files/stale-file-id?alt=media')) {
+                return {
+                    ok: false,
+                    status: 404,
+                    statusText: 'Not Found',
+                    json: async () => ({ error: { message: 'File not found' } }),
+                };
+            }
+            if (sUrl.includes('/files?q=')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    headers: { get: () => 'application/json' },
+                    json: async () => ({ files: [{ id: 'fresh-file-id', name: 'tv_showtime_data.json' }] }),
+                };
+            }
+            if (sUrl.includes('/files/fresh-file-id?alt=media')) {
+                mediaAttempts += 1;
+                if (mediaAttempts === 1) {
+                    return {
+                        ok: false,
+                        status: 503,
+                        statusText: 'Service Unavailable',
+                        json: async () => ({ error: { message: 'Backend Error' } }),
+                    };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    headers: { get: () => 'application/json' },
+                    json: async () => ({ movies: [{ id_tmdb: 55 }], shows: [], lists: [] }),
+                };
+            }
+            return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const loaded = await loadUserData();
+        expect(loaded.movies).toEqual([{ id_tmdb: 55 }]);
+        expect(fetchedUrls[0]).toContain('/files/stale-file-id?alt=media');
+        expect(fetchedUrls.some(u => u.includes('/files?q='))).toBe(true);
+        expect(mediaAttempts).toBe(2);
+        expect(JSON.parse(localStorage.getItem('seenit_drive_file_map')).u1).toBe('fresh-file-id');
+
+        expect(isTransientDriveError({ status: 503 })).toBe(true);
+        expect(isTransientDriveError({ status: 429 })).toBe(true);
+        expect(isTransientDriveError(new TypeError('Failed to fetch'))).toBe(true);
+        expect(isTransientDriveError({ status: 401 })).toBe(false);
+        expect(isAuthDriveError({ status: 401 })).toBe(true);
+        expect(isAuthDriveError({ code: 'USER_ACTIVATION_REQUIRED' })).toBe(true);
+        expect(isAuthDriveError({ status: 503 })).toBe(false);
     });
 });

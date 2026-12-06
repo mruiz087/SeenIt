@@ -1381,6 +1381,10 @@ test.describe('SeenIt smoke E2E flow', () => {
                                 requestAccessToken: (opts) => {
                                     window.__gisRequestCalls = (window.__gisRequestCalls || 0) + 1;
                                     window.__gisPrompts.push(opts?.prompt ?? '');
+                                    if (opts?.prompt === 'none') {
+                                        cfg.error_callback?.({ type: 'interaction_required' });
+                                        return;
+                                    }
                                     cfg.callback({ access_token: 'token-account-b', expires_in: 3600 });
                                 },
                             }),
@@ -1482,7 +1486,7 @@ test.describe('SeenIt smoke E2E flow', () => {
         await page.locator('#btn-switch-drive-account').click();
         await expect(page.locator('#drive-status')).toContainText('personaB@example.com');
         const prompts = await page.evaluate(() => window.__gisPrompts || []);
-        expect(prompts).toEqual(['select_account']);
+        expect(prompts[prompts.length - 1]).toBe('select_account');
 
         await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
         await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="777"]')).toBeVisible();
@@ -1558,4 +1562,600 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('migrates seeded localStorage library to IndexedDB, prunes bulky localStorage blobs, and reloads from IndexedDB', async ({ page }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await page.addInitScript(() => {
+            if (sessionStorage.getItem('__e2e_idb_seeded')) return;
+            sessionStorage.setItem('__e2e_idb_seeded', '1');
+            localStorage.setItem('seenit_data', JSON.stringify({
+                movies: [
+                    {
+                        id_tmdb: 550,
+                        tipo: 'movie',
+                        titulo: 'El club de la lucha',
+                        estado: 'pending',
+                        fecha_estreno: '1999-10-15',
+                        updatedAt: '2026-06-01T12:00:00.000Z',
+                    },
+                ],
+                shows: [],
+                lists: [],
+                lastModified: '2026-06-01T12:00:00.000Z',
+            }));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="550"]')).toBeVisible();
+
+        // Verifica que localStorage ya no retiene el JSON pesado y que IndexedDB contiene la biblioteca migrada
+        const storageState = await page.evaluate(async () => {
+            const lsBlob = localStorage.getItem('seenit_data');
+            const lsMeta = localStorage.getItem('seenit_idb_meta__seenit_data');
+            const idbRecord = await new Promise((resolve) => {
+                const req = indexedDB.open('seenit_local_db', 1);
+                req.onsuccess = () => {
+                    const tx = req.result.transaction('kv', 'readonly');
+                    const getReq = tx.objectStore('kv').get('seenit_data');
+                    getReq.onsuccess = () => resolve(getReq.result || null);
+                    getReq.onerror = () => resolve(null);
+                };
+                req.onerror = () => resolve(null);
+            });
+            return { lsBlob, lsMeta, idbMovieCount: idbRecord?.movies?.length || 0 };
+        });
+
+        expect(storageState.lsBlob).toBeNull();
+        expect(storageState.lsMeta).toBeTruthy();
+        expect(storageState.idbMovieCount).toBe(1);
+
+        // Recarga sin volver a sembrar localStorage: debe restaurar directamente desde IndexedDB
+        await page.reload();
+        await page.locator('#btn-drive-gate-local').click();
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="550"]')).toBeVisible();
+        expect(await page.evaluate(() => localStorage.getItem('seenit_data'))).toBeNull();
+
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('silently reconnects expired Drive session on gesture with hint and cached fileId, surviving transient 503', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_GOOGLE_CLIENT_ID = "test-client-id.apps.googleusercontent.com";\n',
+        }));
+
+        await context.route('https://accounts.google.com/gsi/client', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: `
+                window.__gisRequests = [];
+                window.google = {
+                    accounts: {
+                        oauth2: {
+                            initTokenClient: (cfg) => ({
+                                requestAccessToken: (opts) => {
+                                    window.__gisRequests.push({ prompt: opts?.prompt ?? '', hint: opts?.hint ?? '' });
+                                    cfg.callback({ access_token: 'silent-renewed-tok', expires_in: 3600 });
+                                },
+                            }),
+                            revoke: (_token, cb) => cb?.(),
+                        },
+                    },
+                };
+            `,
+        }));
+
+        let listQueries = 0;
+        let patchAttempts = 0;
+        await context.route('https://www.googleapis.com/**/drive/v3/**', async (route) => {
+            const url = route.request().url();
+            const method = route.request().method();
+            if (url.includes('/about')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        user: { permissionId: 'u1', emailAddress: 'cine@example.com', displayName: 'Cinéfilo' },
+                    }),
+                });
+            }
+            if (url.includes('/files?q=')) {
+                listQueries += 1;
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ files: [{ id: 'cached_file_1', name: 'tv_showtime_data.json' }] }),
+                });
+            }
+            if (url.includes('/files/cached_file_1?alt=media')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        movies: [
+                            {
+                                id_tmdb: 27205,
+                                tipo: 'movie',
+                                titulo: 'Origen',
+                                estado: 'pending',
+                                fecha_estreno: '2010-07-16',
+                                updatedAt: '2026-06-01T10:00:00.000Z',
+                            },
+                        ],
+                        shows: [],
+                        lists: [],
+                        lastModified: '2026-06-01T10:00:00.000Z',
+                    }),
+                });
+            }
+            if (method === 'PATCH' && url.includes('/files/cached_file_1')) {
+                patchAttempts += 1;
+                if (patchAttempts === 1) {
+                    return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+                }
+                return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'cached_file_1' }) });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+        });
+
+        await page.addInitScript(() => {
+            if (sessionStorage.getItem('__e2e_drive_seeded')) return;
+            sessionStorage.setItem('__e2e_drive_seeded', '1');
+            localStorage.setItem('seenit_drive_connected', '1');
+            localStorage.setItem('seenit_drive_user', JSON.stringify({ id: 'u1', email: 'cine@example.com', name: 'Cinéfilo' }));
+            localStorage.setItem('seenit_drive_file_map', JSON.stringify({ u1: 'cached_file_1' }));
+            localStorage.setItem('seenit_drive_token', JSON.stringify({
+                accessToken: 'expired-tok',
+                expiresAt: Date.now() - 60_000,
+            }));
+        });
+
+        await page.goto('/');
+        await expect(page.locator('#drive-gate')).toBeHidden();
+        await expect(page.locator('#sync-status-banner')).toBeVisible();
+        expect(await page.evaluate(() => window.__gisRequests.length)).toBe(0);
+
+        // Primer gesto real del usuario -> renueva silenciosamente con prompt='none' y hint
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="27205"]')).toBeVisible();
+        await expect(page.locator('#sync-status-banner')).toBeHidden();
+        await expect.poll(() => page.evaluate(() => Boolean(window.AppState?.driveLoadOk))).toBe(true);
+
+        const gisRequests = await page.evaluate(() => window.__gisRequests);
+        expect(gisRequests).toEqual([{ prompt: 'none', hint: 'cine@example.com' }]);
+        expect(listQueries).toBe(0);
+
+        // El primer PATCH sufre 503 transitorio -> reintenta y sincroniza manteniendo estado conectado
+        await page.evaluate(() => window.syncToDriveNow?.());
+        await expect.poll(() => patchAttempts).toBe(2);
+        await expect(page.locator('#sync-status-banner')).toBeHidden();
+
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('preserves sibling DOM nodes on episode watch, preserves filter DOM identity, and exposes TMDB SW poster cache', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/tv/101/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [
+                            { episode_number: 1, name: 'Uno', air_date: '2024-01-01', vote_average: 8.1, vote_count: 80 },
+                            { episode_number: 2, name: 'Dos', air_date: '2024-01-08', vote_average: 8.3, vote_count: 85 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/102/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [
+                            { episode_number: 1, name: 'Alfa', air_date: '2024-01-02', vote_average: 8.4, vote_count: 90 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/101')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 101,
+                        name: 'Serie Uno',
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        seasons: [{ season_number: 1, episode_count: 2, air_date: '2024-01-01' }],
+                    }),
+                });
+            }
+            if (url.includes('/tv/102')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 102,
+                        name: 'Serie Dos',
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2024-01-02' }],
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            const seeded = {
+                movies: [
+                    { id_tmdb: 501, tipo: 'movie', titulo: 'Peli A', estado: 'pending', generos: ['Drama'], runtime: 105, updatedAt: '2026-06-01T10:00:00.000Z' },
+                    { id_tmdb: 502, tipo: 'movie', titulo: 'Peli B', estado: 'pending', generos: ['Acción'], runtime: 130, updatedAt: '2026-06-01T09:00:00.000Z' },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 101,
+                        tipo: 'tv',
+                        titulo: 'Serie Uno',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, cantidad_episodios: 2 }],
+                        episodios_emitidos: 2,
+                        updatedAt: '2026-06-01T12:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 102,
+                        tipo: 'tv',
+                        titulo: 'Serie Dos',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, cantidad_episodios: 1 }],
+                        episodios_emitidos: 1,
+                        updatedAt: '2026-06-01T11:00:00.000Z',
+                    },
+                ],
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-06-01T12:00:00.000Z',
+            };
+            localStorage.setItem('seenit_data', JSON.stringify(seeded));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        const row101 = page.locator('#pending-list-container .tvst-episode-row[data-show-id="101"]');
+        const row102 = page.locator('#pending-list-container .tvst-episode-row[data-show-id="102"]');
+        await expect(row101).toBeVisible();
+        await expect(row102).toBeVisible();
+
+        // Guardar referencia exacta al nodo DOM hermano (Serie Dos) antes de marcar episodio en Serie Uno
+        await page.evaluate(() => {
+            window.__preservedSiblingRow = document.querySelector('#pending-list-container .tvst-episode-row[data-show-id="102"]');
+        });
+
+        await row101.locator('.tvst-check-btn').click();
+        await expect(row101).toContainText('T01 | E02');
+
+        const isSameNode = await page.evaluate(() => {
+            const current = document.querySelector('#pending-list-container .tvst-episode-row[data-show-id="102"]');
+            return Boolean(current && window.__preservedSiblingRow && current === window.__preservedSiblingRow);
+        });
+        expect(isSameNode).toBe(true);
+
+        // En Películas -> Pendientes, alternar chip de género mantiene la misma instancia DOM de búsqueda y chips
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await page.locator('#movies-pending-filters [data-filter-toggle]').click();
+        await page.evaluate(() => {
+            window.__searchInputRef = document.getElementById('movies-pending-search');
+            window.__sortChipRef = document.querySelector('#movies-pending-filters [data-filter-key="sort"][data-filter-value="tmdb"]');
+        });
+
+        await page.locator('#movies-pending-filters [data-filter-key="genre"][data-filter-value="Drama"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(1);
+
+        const filterIdentityPreserved = await page.evaluate(() => (
+            document.getElementById('movies-pending-search') === window.__searchInputRef
+            && document.querySelector('#movies-pending-filters [data-filter-key="sort"][data-filter-value="tmdb"]') === window.__sortChipRef
+        ));
+        expect(filterIdentityPreserved).toBe(true);
+
+        // Verificar que sw.js contiene la caché LRU de pósters TMDB
+        const swText = await page.evaluate(async () => (await fetch('/sw.js')).text());
+        expect(swText).toContain('seenit-tmdb-images-v1');
+        expect(swText).toContain('CLEAR_TMDB_IMAGE_CACHE');
+
+        expect(pageErrors).toEqual([]);
+    });
+
+    test('supports custom tags lifecycle without card clutter, modal header genres with hydration, and interactive movie saga strip', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/collection/10')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 10,
+                        name: 'Trilogía Galáctica',
+                        poster_path: '/saga.jpg',
+                        parts: [
+                            { id: 1003, title: 'Parte III: Horizonte', release_date: '2024-05-10', poster_path: '/p3.jpg', vote_average: 8.3 },
+                            { id: 1001, title: 'Parte I: Origen', release_date: '2020-03-01', poster_path: '/p1.jpg', vote_average: 8.6 },
+                            { id: 1002, title: 'Parte II: Travesía', release_date: '2022-07-15', poster_path: '/p2.jpg', vote_average: 8.1 },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/movie/1001')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 1001,
+                        title: 'Parte I: Origen',
+                        overview: 'Primera entrega de la trilogía.',
+                        release_date: '2020-03-01',
+                        runtime: 118,
+                        vote_average: 8.6,
+                        vote_count: 1400,
+                        genres: [{ id: 878, name: 'Science Fiction' }, { id: 12, name: 'Adventure' }, { id: 18, name: 'Drama' }],
+                        belongs_to_collection: { id: 10, name: 'Trilogía Galáctica', poster_path: '/saga.jpg' },
+                        production_countries: [{ iso_3166_1: 'US' }],
+                        credits: { cast: [{ id: 11, name: 'Elena Vance', character: 'Capitana' }] },
+                        recommendations: { results: [] },
+                    }),
+                });
+            }
+            if (url.includes('/movie/1002')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 1002,
+                        title: 'Parte II: Travesía',
+                        overview: 'Segunda entrega.',
+                        release_date: '2022-07-15',
+                        runtime: 124,
+                        vote_average: 8.1,
+                        vote_count: 900,
+                        genres: [{ id: 878, name: 'Science Fiction' }, { id: 28, name: 'Action' }],
+                        belongs_to_collection: { id: 10, name: 'Trilogía Galáctica', poster_path: '/saga.jpg' },
+                        production_countries: [{ iso_3166_1: 'US' }],
+                        credits: { cast: [{ id: 11, name: 'Elena Vance', character: 'Capitana' }] },
+                        recommendations: { results: [] },
+                    }),
+                });
+            }
+            if (url.includes('/movie/1003')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 1003,
+                        title: 'Parte III: Horizonte',
+                        overview: 'Tercera entrega recién añadida.',
+                        release_date: '2024-05-10',
+                        runtime: 132,
+                        vote_average: 8.3,
+                        vote_count: 720,
+                        genres: [{ id: 878, name: 'Science Fiction' }, { id: 53, name: 'Thriller' }],
+                        belongs_to_collection: { id: 10, name: 'Trilogía Galáctica', poster_path: '/saga.jpg' },
+                        production_countries: [{ iso_3166_1: 'US' }],
+                        credits: { cast: [{ id: 11, name: 'Elena Vance', character: 'Capitana' }] },
+                        recommendations: { results: [] },
+                    }),
+                });
+            }
+            if (url.includes('/tv/2001/season/1')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        season_number: 1,
+                        episodes: [{ episode_number: 1, name: 'Inicio', air_date: '2024-02-01', vote_average: 8.2, vote_count: 60 }],
+                    }),
+                });
+            }
+            if (url.includes('/tv/2001')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 2001,
+                        name: 'Crónicas del Norte',
+                        overview: 'Serie antigua sin géneros guardados localmente.',
+                        first_air_date: '2024-02-01',
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        vote_average: 8.4,
+                        vote_count: 350,
+                        genres: [{ id: 10765, name: 'Sci-Fi & Fantasy' }, { id: 9648, name: 'Mystery' }],
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2024-02-01' }],
+                        origin_country: ['NO'],
+                        credits: { cast: [{ id: 21, name: 'Soren Lind', character: 'Erik' }] },
+                        recommendations: { results: [] },
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            const seeded = {
+                movies: [
+                    {
+                        id_tmdb: 1001,
+                        tipo: 'movie',
+                        titulo: 'Parte I: Origen',
+                        estado: 'completed',
+                        fecha_visto: '2026-04-10T20:00:00.000Z',
+                        fecha_estreno: '2020-03-01',
+                        generos: ['Ciencia ficción', 'Aventura', 'Drama'],
+                        coleccion: { id: 10, name: 'Trilogía Galáctica', poster: null },
+                        paises: ['US'],
+                        updatedAt: '2026-06-01T10:00:00.000Z',
+                    },
+                    {
+                        id_tmdb: 1002,
+                        tipo: 'movie',
+                        titulo: 'Parte II: Travesía',
+                        estado: 'pending',
+                        fecha_estreno: '2022-07-15',
+                        generos: ['Ciencia ficción', 'Acción'],
+                        coleccion: { id: 10, name: 'Trilogía Galáctica', poster: null },
+                        paises: ['US'],
+                        updatedAt: '2026-06-01T09:00:00.000Z',
+                    },
+                ],
+                shows: [
+                    {
+                        id_tmdb: 2001,
+                        tipo: 'tv',
+                        titulo: 'Crónicas del Norte',
+                        estado: 'watching',
+                        capitulos_vistos: [],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, cantidad_episodios: 1 }],
+                        episodios_emitidos: 1,
+                        overview: 'Serie antigua sin géneros guardados localmente.',
+                        paises: ['NO'],
+                        credits: { cast: [{ id: 21, name: 'Soren Lind', character: 'Erik' }] },
+                        recommendations: [{ id_tmdb: 99, tipo: 'tv', titulo: 'Otra' }],
+                        backdrop: 'https://image.tmdb.org/t/p/w780/bg.jpg',
+                        updatedAt: '2026-06-01T08:00:00.000Z',
+                    },
+                ],
+                lists: [],
+                selectorItems: [],
+                lastModified: '2026-06-01T10:00:00.000Z',
+            };
+            localStorage.setItem('seenit_data', JSON.stringify(seeded));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        // 1. Abrir serie importada/antigua sin géneros -> auto-hidrata desde TMDB y muestra géneros en cabecera
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('.profile-card[data-profile-card="tv:2001"]').click();
+        await expect(page.locator('#modal-hero-genres')).toBeVisible();
+        await expect(page.locator('#modal-hero-genres')).toHaveText('Ciencia ficción y Fantasía · Misterio');
+
+        // Añadir etiqueta propia 'Favorita finde' a la serie
+        await page.locator('#detail-tag-input').fill('Favorita finde');
+        await page.locator('.tvst-tag-add-btn').click();
+        await expect(page.locator('#detail-tags-active')).toContainText('Favorita finde');
+        await page.locator('#detail-modal .tvst-hero-close').click();
+
+        // Verificar que la tarjeta de Perfil NO muestra etiquetas propias
+        await expect(page.locator('.profile-card[data-profile-card="tv:2001"]')).not.toContainText('Favorita finde');
+
+        // Filtrar por etiqueta y buscar por etiqueta en Perfil -> Series
+        await page.locator('#profile-series-tag').selectOption('favorita finde');
+        await expect(page.locator('.profile-card[data-profile-card="tv:2001"]')).toBeVisible();
+        await page.locator('#profile-series-tag').selectOption('all');
+        await page.locator('#profile-series-search').fill('Favorita');
+        await expect(page.locator('.profile-card[data-profile-card="tv:2001"]')).toBeVisible();
+
+        // 2. Ir a Películas -> Pendientes, abrir Parte II: Travesía (id 1002)
+        await page.locator('.tvst-bottom-nav-btn[data-tab="movies"]').click();
+        await page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="1002"]').click();
+
+        // Cabecera muestra géneros en español
+        await expect(page.locator('#modal-hero-genres')).toBeVisible();
+        await expect(page.locator('#modal-hero-genres')).toHaveText('Ciencia ficción · Acción');
+
+        // Reutilizar sugerencia 'Favorita finde' y añadir etiqueta exclusiva 'Solo cine'
+        await expect(page.locator('#detail-tag-suggestions')).toContainText('Favorita finde');
+        await page.locator('#detail-tag-suggestions .tvst-tag-suggestion-btn', { hasText: 'Favorita finde' }).click();
+        await expect(page.locator('#detail-tags-active')).toContainText('Favorita finde');
+
+        await page.locator('#detail-tag-input').fill('Solo cine');
+        await page.locator('.tvst-tag-add-btn').click();
+        await expect(page.locator('#detail-tags-active')).toContainText('Solo cine');
+
+        // 3. Bloque interactivo de Saga ordenado cronológicamente y con progreso 1 de 3 vistas
+        const sagaSection = page.locator('.tvst-saga-section');
+        await expect(sagaSection).toBeVisible();
+        await expect(sagaSection.locator('h3')).toHaveText('Trilogía Galáctica');
+        await expect(sagaSection.locator('.tvst-saga-progress')).toHaveText('1 de 3 vistas');
+
+        const sagaPartIds = await sagaSection.locator('.tvst-saga-card').evaluateAll(
+            els => els.map(el => el.getAttribute('data-saga-part-id')),
+        );
+        expect(sagaPartIds).toEqual(['1001', '1002', '1003']);
+        await expect(sagaSection.locator('.tvst-saga-card[data-saga-part-id="1001"] .tvst-saga-card-meta')).toContainText('Vista');
+        await expect(sagaSection.locator('.tvst-saga-card[data-saga-part-id="1002"] .tvst-saga-card-meta')).toContainText('Pendiente');
+        await expect(sagaSection.locator('.tvst-saga-card[data-saga-part-id="1003"] .tvst-saga-card-meta')).toContainText('No añadida');
+
+        // Añadir la tercera parte directamente desde la tira de saga
+        await sagaSection.locator('.tvst-saga-card[data-saga-part-id="1003"] .tvst-add-btn').click();
+        await expect(sagaSection.locator('.tvst-saga-card[data-saga-part-id="1003"] .tvst-saga-card-meta')).toContainText('Pendiente');
+
+        // Pulsar en Parte I: Origen dentro de la saga para abrir su ficha
+        await sagaSection.locator('.tvst-saga-card[data-saga-part-id="1001"]').click();
+        await expect(page.locator('#modal-title')).toHaveText('Parte I: Origen');
+        await page.locator('#detail-modal .tvst-hero-close').click();
+
+        // 4. Películas -> Pendientes: la carátula NO muestra etiquetas, pero el filtro sí
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="1002"]')).not.toContainText('Solo cine');
+        await page.locator('#movies-pending-filters [data-filter-toggle]').click();
+        await page.locator('#movies-pending-filters [data-filter-key="tag"][data-filter-value="Solo cine"]').click();
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell')).toHaveCount(1);
+        await expect(page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="1002"]')).toBeVisible();
+
+        // 5. Eliminar Parte II: Travesía borra su etiqueta exclusiva 'Solo cine' de los filtros y sugerencias
+        await page.locator('#movies-pending-list-container .tvst-poster-cell[data-tmdb-id="1002"]').click();
+        await page.locator('#modal-hero-actions button[aria-label="Eliminar"]').click();
+        await page.locator('#app-dialog-confirm').click();
+        await expect(page.locator('#modal-add-bar')).toBeVisible();
+        await expect(page.locator('#detail-tags-active')).toHaveCount(0);
+        await page.locator('#detail-modal .tvst-hero-close').click();
+        await expect(page.locator('#detail-modal')).toBeHidden();
+
+        // El filtro de etiqueta desaparece de Películas y Perfil Películas
+        await expect(page.locator('#movies-pending-filters [data-filter-key="tag"][data-filter-value="Solo cine"]')).toHaveCount(0);
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('#profile-tab-movies').click();
+        const profileMovieTagOptions = await page.locator('#profile-movies-tag option').allTextContents();
+        expect(profileMovieTagOptions.join(' ')).not.toContain('Solo cine');
+
+        expect(pageErrors).toEqual([]);
+    });
 });
+

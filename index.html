@@ -232,7 +232,7 @@
                         <div class="tvst-profile-toolbar">
                             <div class="tvst-profile-search-wrap">
                                 <svg class="tvst-profile-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                                <input type="text" inputmode="search" id="profile-series-search" class="tvst-profile-search" placeholder="Buscar por título, género o año…" oninput="onProfileSearchInput('series')" autocomplete="off">
+                                <input type="text" inputmode="search" id="profile-series-search" class="tvst-profile-search" placeholder="Buscar por título, género, etiqueta o año…" oninput="onProfileSearchInput('series')" autocomplete="off">
                                 <button type="button" id="profile-series-search-clear" class="tvst-search-clear hidden" onclick="clearProfileSearch('series')" aria-label="Limpiar búsqueda">
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                                 </button>
@@ -247,6 +247,9 @@
                             </select>
                             <select id="profile-series-platform" onchange="onProfilePlatformChange('series')" class="tvst-profile-filter">
                                 <option value="all">Todas las plataformas</option>
+                            </select>
+                            <select id="profile-series-tag" onchange="onProfileTagChange('series')" class="tvst-profile-filter" aria-label="Filtrar series por etiqueta">
+                                <option value="all">Todas las etiquetas</option>
                             </select>
                             <select id="profile-series-sort" onchange="onProfileLibraryFilterChange('series')" class="tvst-profile-filter">
                                 <option value="name">Nombre A–Z</option>
@@ -325,7 +328,7 @@
                         <div class="tvst-profile-toolbar">
                             <div class="tvst-profile-search-wrap">
                                 <svg class="tvst-profile-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                                <input type="text" inputmode="search" id="profile-movies-search" class="tvst-profile-search" placeholder="Buscar por título, género o año…" oninput="onProfileSearchInput('movies')" autocomplete="off">
+                                <input type="text" inputmode="search" id="profile-movies-search" class="tvst-profile-search" placeholder="Buscar por título, género, etiqueta o año…" oninput="onProfileSearchInput('movies')" autocomplete="off">
                                 <button type="button" id="profile-movies-search-clear" class="tvst-search-clear hidden" onclick="clearProfileSearch('movies')" aria-label="Limpiar búsqueda">
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
                                 </button>
@@ -337,6 +340,9 @@
                             </select>
                             <select id="profile-movies-platform" onchange="onProfilePlatformChange('movies')" class="tvst-profile-filter">
                                 <option value="all">Todas las plataformas</option>
+                            </select>
+                            <select id="profile-movies-tag" onchange="onProfileTagChange('movies')" class="tvst-profile-filter" aria-label="Filtrar películas por etiqueta">
+                                <option value="all">Todas las etiquetas</option>
                             </select>
                             <select id="profile-movies-sort" onchange="onProfileLibraryFilterChange('movies')" class="tvst-profile-filter">
                                 <option value="name">Nombre A–Z</option>
@@ -836,6 +842,7 @@
                                 <p id="modal-hero-meta" class="tvst-hero-meta"></p>
                                 <span id="modal-hero-status" class="tvst-hero-status-badge hidden"></span>
                             </div>
+                            <p id="modal-hero-genres" class="tvst-hero-genres hidden"></p>
                             <div class="tvst-hero-sub-row">
                                 <p id="modal-hero-remaining" class="tvst-hero-remaining hidden"></p>
                                 <button type="button" id="modal-hero-trailer-btn" class="tvst-hero-trailer-btn hidden" onclick="jumpToDetailTrailer()">

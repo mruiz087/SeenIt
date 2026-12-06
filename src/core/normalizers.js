@@ -327,6 +327,67 @@ export function normalizePreferences(raw = null) {
     };
 }
 
+export const MAX_CUSTOM_TAGS_PER_ITEM = 20;
+export const MAX_CUSTOM_TAG_LENGTH = 36;
+
+export function normalizeCustomTag(raw) {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^#+/, '')
+        .trim();
+    if (!cleaned) return '';
+    return cleaned.slice(0, MAX_CUSTOM_TAG_LENGTH).trim();
+}
+
+export function normalizeCustomTags(rawTags) {
+    if (!Array.isArray(rawTags)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const raw of rawTags) {
+        const tag = normalizeCustomTag(raw);
+        if (!tag) continue;
+        const key = tag.toLocaleLowerCase('es');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(tag);
+        if (out.length >= MAX_CUSTOM_TAGS_PER_ITEM) break;
+    }
+    return out;
+}
+
+export function itemHasCustomTag(item, tagOrKey) {
+    const targetKey = normalizeCustomTag(tagOrKey).toLocaleLowerCase('es');
+    if (!targetKey || !Array.isArray(item?.tags) || !item.tags.length) return false;
+    return item.tags.some(t => normalizeCustomTag(t).toLocaleLowerCase('es') === targetKey);
+}
+
+export function collectLibraryCustomTags(movies = [], shows = []) {
+    const byKey = new Map();
+    const scan = (items) => {
+        if (!Array.isArray(items)) return;
+        for (const item of items) {
+            const tags = normalizeCustomTags(item?.tags);
+            for (const tag of tags) {
+                const key = tag.toLocaleLowerCase('es');
+                const entry = byKey.get(key);
+                if (entry) {
+                    entry.count += 1;
+                } else {
+                    byKey.set(key, { key, tag, count: 1 });
+                }
+            }
+        }
+    };
+    scan(shows);
+    scan(movies);
+    return [...byKey.values()].sort(
+        (a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag, 'es', { sensitivity: 'base' }),
+    );
+}
+
 export function normalizeDeletedIds(raw) {
     const toEntries = (arr) => {
         if (!Array.isArray(arr)) return [];
@@ -423,6 +484,7 @@ export function normalizeStoredMovie(movie) {
     const score = Number(normalized.puntuacion);
     normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
     normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    normalized.tags = normalizeCustomTags(movie?.tags);
     if (normalized.vote_count != null) {
         normalized.vote_count = Math.max(0, Number(normalized.vote_count) || 0);
     }
@@ -497,6 +559,7 @@ export function normalizeStoredShow(show) {
     const score = Number(normalized.puntuacion);
     normalized.puntuacion = Number.isFinite(score) && score > 0 ? Math.min(10, score) : 0;
     normalized.critica = typeof normalized.critica === 'string' ? normalized.critica : '';
+    normalized.tags = normalizeCustomTags(show?.tags);
     if (normalized.vote_count != null) {
         normalized.vote_count = Math.max(0, Number(normalized.vote_count) || 0);
     }

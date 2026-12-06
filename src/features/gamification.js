@@ -304,32 +304,183 @@ const collectibleMetaAttemptCounts = new Map();
 let collectibleHydrationPromise = null;
 let collectibleHydrationTimer = null;
 let sagaCollectionsMemoryCache = null;
+let sagaCollectionsIdbHydrated = false;
+let sagaCollectionsIdbPromise = null;
+let sagaCollectionsVersion = 0;
+let collectibleAttemptVersion = 0;
+
+let ticketsProgressMemo = { key: null, value: null };
+let gamificationMetricsMemo = { key: null, value: null };
+let gamificationSummaryMemo = { key: null, metricsRef: null, value: null };
+const gamificationMemoStats = {
+    ticketsHits: 0,
+    ticketsMisses: 0,
+    metricsHits: 0,
+    metricsMisses: 0,
+    summaryHits: 0,
+    summaryMisses: 0,
+};
+
+export function invalidateGamificationCache() {
+    ticketsProgressMemo = { key: null, value: null };
+    gamificationMetricsMemo = { key: null, value: null };
+    gamificationSummaryMemo = { key: null, metricsRef: null, value: null };
+}
+
+export function getGamificationMemoStats() {
+    return { ...gamificationMemoStats };
+}
+
+function setCollectibleAttemptCount(key, count) {
+    collectibleMetaAttemptCounts.set(key, count);
+    collectibleAttemptVersion += 1;
+}
 
 function canAttemptCollectibleKey(key) {
     return (collectibleMetaAttemptCounts.get(key) || 0) < 3;
 }
 
-function loadSagaCollectionsCache() {
-    if (sagaCollectionsMemoryCache) return sagaCollectionsMemoryCache;
+function readLegacySagaCollectionsFromLocalStorage() {
+    if (typeof localStorage === 'undefined') return null;
     try {
         const raw = localStorage.getItem(SAGA_COLLECTIONS_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : {};
-        sagaCollectionsMemoryCache = (parsed && typeof parsed === 'object') ? parsed : {};
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return (parsed && typeof parsed === 'object') ? parsed : null;
     } catch (_) {
-        sagaCollectionsMemoryCache = {};
+        return null;
     }
+}
+
+function removeLegacySagaCollectionsFromLocalStorage() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        localStorage.removeItem(SAGA_COLLECTIONS_STORAGE_KEY);
+    } catch (_) { /* ignore */ }
+}
+
+function trimSagaCollectionsCache(cacheObj) {
+    const entries = Object.entries(cacheObj || {})
+        .filter(([, val]) => val && typeof val === 'object')
+        .sort((a, b) => (Number(b[1]?.fetchedAt) || 0) - (Number(a[1]?.fetchedAt) || 0))
+        .slice(0, 220);
+    return Object.fromEntries(entries);
+}
+
+function mergeSagaCacheRecords(baseObj, overlayObj) {
+    const merged = { ...(baseObj || {}) };
+    for (const [key, val] of Object.entries(overlayObj || {})) {
+        if (!val || typeof val !== 'object') continue;
+        const prev = merged[key];
+        if (!prev || (Number(val.fetchedAt) || 0) >= (Number(prev.fetchedAt) || 0)) {
+            merged[key] = val;
+        }
+    }
+    return trimSagaCollectionsCache(merged);
+}
+
+export function hydrateSagaCollectionsCacheFromIdb() {
+    if (sagaCollectionsIdbHydrated) {
+        return Promise.resolve(sagaCollectionsMemoryCache || {});
+    }
+    if (sagaCollectionsIdbPromise) return sagaCollectionsIdbPromise;
+
+    const rt = getAppRuntime();
+    if (typeof rt?.idbGet !== 'function') {
+        sagaCollectionsIdbHydrated = true;
+        return Promise.resolve(loadSagaCollectionsCache());
+    }
+
+    sagaCollectionsIdbPromise = (async () => {
+        try {
+            const [idbData, legacyLs] = await Promise.all([
+                rt.idbGet(SAGA_COLLECTIONS_STORAGE_KEY),
+                Promise.resolve(readLegacySagaCollectionsFromLocalStorage()),
+            ]);
+            const validIdb = (idbData && typeof idbData === 'object') ? idbData : null;
+            let merged = mergeSagaCacheRecords(legacyLs, validIdb);
+            merged = mergeSagaCacheRecords(merged, sagaCollectionsMemoryCache);
+
+            const prevCount = sagaCollectionsMemoryCache ? Object.keys(sagaCollectionsMemoryCache).length : 0;
+            sagaCollectionsMemoryCache = merged;
+            sagaCollectionsIdbHydrated = true;
+            sagaCollectionsVersion += 1;
+            invalidateGamificationCache();
+
+            if (legacyLs && Object.keys(legacyLs).length > 0 && typeof rt.idbSet === 'function') {
+                const saved = await rt.idbSet(SAGA_COLLECTIONS_STORAGE_KEY, merged);
+                if (saved) removeLegacySagaCollectionsFromLocalStorage();
+            } else if (legacyLs) {
+                removeLegacySagaCollectionsFromLocalStorage();
+            }
+
+            if (Object.keys(merged).length > prevCount) {
+                if (rt.AppState?.currentTab === 'profile'
+                    && rt.AppState?.currentProfileTab === 'achievements'
+                    && rt.isGamificationEnabled?.()) {
+                    renderProfileAchievements();
+                }
+            }
+            return sagaCollectionsMemoryCache;
+        } catch (_) {
+            sagaCollectionsIdbHydrated = true;
+            return loadSagaCollectionsCache();
+        } finally {
+            sagaCollectionsIdbPromise = null;
+        }
+    })();
+
+    return sagaCollectionsIdbPromise;
+}
+
+function loadSagaCollectionsCache() {
+    if (!sagaCollectionsIdbHydrated && !sagaCollectionsIdbPromise) {
+        const rt = getAppRuntime();
+        if (typeof rt?.idbGet === 'function') {
+            void hydrateSagaCollectionsCacheFromIdb();
+        }
+    }
+    if (sagaCollectionsMemoryCache) return sagaCollectionsMemoryCache;
+    const legacy = readLegacySagaCollectionsFromLocalStorage();
+    sagaCollectionsMemoryCache = legacy ? trimSagaCollectionsCache(legacy) : {};
     return sagaCollectionsMemoryCache;
 }
 
 function saveSagaCollectionsCache(cacheObj) {
     try {
-        const entries = Object.entries(cacheObj || {})
-            .sort((a, b) => (Number(b[1]?.fetchedAt) || 0) - (Number(a[1]?.fetchedAt) || 0))
-            .slice(0, 220);
-        const trimmed = Object.fromEntries(entries);
+        const trimmed = trimSagaCollectionsCache(cacheObj);
         sagaCollectionsMemoryCache = trimmed;
-        localStorage.setItem(SAGA_COLLECTIONS_STORAGE_KEY, JSON.stringify(trimmed));
+        sagaCollectionsVersion += 1;
+        invalidateGamificationCache();
+        const rt = getAppRuntime();
+        if (typeof rt?.idbSet === 'function') {
+            void rt.idbSet(SAGA_COLLECTIONS_STORAGE_KEY, trimmed).then((saved) => {
+                if (saved) {
+                    removeLegacySagaCollectionsFromLocalStorage();
+                } else if (typeof localStorage !== 'undefined') {
+                    try {
+                        localStorage.setItem(SAGA_COLLECTIONS_STORAGE_KEY, JSON.stringify(trimmed));
+                    } catch (_) { /* ignore */ }
+                }
+            });
+            return;
+        }
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(SAGA_COLLECTIONS_STORAGE_KEY, JSON.stringify(trimmed));
+        }
     } catch (_) {}
+}
+
+export function clearSagaCollectionsCache() {
+    sagaCollectionsMemoryCache = {};
+    sagaCollectionsIdbHydrated = true;
+    sagaCollectionsVersion += 1;
+    invalidateGamificationCache();
+    const rt = getAppRuntime();
+    if (typeof rt?.idbSet === 'function') {
+        void rt.idbSet(SAGA_COLLECTIONS_STORAGE_KEY, {});
+    }
+    removeLegacySagaCollectionsFromLocalStorage();
 }
 
 function getCachedSagaCollection(collectionId) {
@@ -366,9 +517,28 @@ function formatSagaRuntimeLabel(totalMinutes) {
     return `${m}m`;
 }
 
+function computeVintageTicketsFingerprint(AppState, todayIso) {
+    const movies = AppState?.movies || [];
+    const parts = [todayIso, sagaCollectionsVersion, collectibleAttemptVersion, movies.length];
+    for (let i = 0; i < movies.length; i += 1) {
+        const m = movies[i];
+        const genStr = Array.isArray(m.generos) ? m.generos.join('|') : '';
+        parts.push(
+            `${Number(m.id_tmdb) || 0}:${m.estado || ''}:${Number(m.coleccion?.id) || 0}:${Number(m.runtime) || 0}:${Number(m.puntuacion) || 0}:${m.updatedAt || m.lastModified || ''}:${m.fecha_estreno || ''}:${genStr}`,
+        );
+    }
+    return parts.join(';');
+}
+
 export function computeVintageTicketsProgress() {
     const { AppState } = getAppRuntime();
     const todayIso = getLocalDateKey(new Date());
+    const memoKey = computeVintageTicketsFingerprint(AppState, todayIso);
+    if (ticketsProgressMemo.key === memoKey && ticketsProgressMemo.value) {
+        gamificationMemoStats.ticketsHits += 1;
+        return ticketsProgressMemo.value;
+    }
+    gamificationMemoStats.ticketsMisses += 1;
     const movies = AppState?.movies || [];
     const moviesById = new Map();
     const groupsByCollectionId = new Map();
@@ -510,7 +680,7 @@ export function computeVintageTicketsProgress() {
         return a.name.localeCompare(b.name, 'es');
     });
 
-    return {
+    const result = {
         completedTickets,
         inProgressTickets,
         allTickets: [...completedTickets, ...inProgressTickets],
@@ -518,6 +688,8 @@ export function computeVintageTicketsProgress() {
         inProgressCount: inProgressTickets.length,
         pendingCollectionFetchIds,
     };
+    ticketsProgressMemo = { key: memoKey, value: result };
+    return result;
 }
 
 function getPendingCollectibleHydrationTargets() {
@@ -566,6 +738,8 @@ async function ensureGamificationCollectibleMeta() {
     if (collectibleHydrationPromise) return collectibleHydrationPromise;
     if (typeof getMovieFilterMeta !== 'function' && typeof getCollectionDetails !== 'function') return false;
 
+    await hydrateSagaCollectionsCacheFromIdb();
+
     const targets = getPendingCollectibleHydrationTargets();
     if (!targets.moviesNeedingMeta.length && !targets.collectionsNeedingDetails.length) {
         const g = getGamificationState();
@@ -585,7 +759,7 @@ async function ensureGamificationCollectibleMeta() {
                 const key = `movie:${movie.id_tmdb}`;
                 try {
                     const meta = await getMovieFilterMeta(movie.id_tmdb);
-                    collectibleMetaAttemptCounts.set(key, 3);
+                    setCollectibleAttemptCount(key, 3);
                     if (Array.isArray(meta?.paises) && !Array.isArray(movie.paises)) {
                         movie.paises = [...meta.paises];
                         libraryChanged = true;
@@ -604,7 +778,7 @@ async function ensureGamificationCollectibleMeta() {
                     }
                 } catch (err) {
                     const nextTries = err?.status === 404 ? 3 : ((collectibleMetaAttemptCounts.get(key) || 0) + 1);
-                    collectibleMetaAttemptCounts.set(key, nextTries);
+                    setCollectibleAttemptCount(key, nextTries);
                     console.warn('[App] Meta saga película:', movie.titulo, err);
                 }
             });
@@ -617,14 +791,14 @@ async function ensureGamificationCollectibleMeta() {
                 const key = `col:${colId}`;
                 try {
                     const col = await getCollectionDetails(colId);
-                    collectibleMetaAttemptCounts.set(key, 3);
+                    setCollectibleAttemptCount(key, 3);
                     if (col && Number(col.id) > 0) {
                         setCachedSagaCollection(col);
                         cacheChanged = true;
                     }
                 } catch (err) {
                     const nextTries = err?.status === 404 ? 3 : ((collectibleMetaAttemptCounts.get(key) || 0) + 1);
-                    collectibleMetaAttemptCounts.set(key, nextTries);
+                    setCollectibleAttemptCount(key, nextTries);
                     console.warn('[App] Meta saga TMDB:', colId, err);
                 }
             });
@@ -672,6 +846,9 @@ export async function recheckVintageSagas() {
     const rt = getAppRuntime();
     const { AppState } = rt;
     collectibleMetaAttemptCounts.clear();
+    collectibleAttemptVersion += 1;
+    invalidateGamificationCache();
+    await hydrateSagaCollectionsCacheFromIdb();
     const cache = loadSagaCollectionsCache();
     for (const entry of Object.values(cache)) {
         if (entry && typeof entry === 'object') {
@@ -703,10 +880,67 @@ export async function recheckVintageSagas() {
     }
 }
 
+function computeGamificationMetricsFingerprint(AppState, g, ticketsKey) {
+    const movies = AppState?.movies || [];
+    const shows = AppState?.shows || [];
+    const lists = AppState?.lists || [];
+    const counters = g?.counters || {};
+    const parts = [
+        ticketsKey,
+        Number(AppState?.libraryRevision) || 0,
+        movies.length,
+        shows.length,
+        lists.length,
+        (AppState?.selectorItems || []).length,
+        Number(counters.maxSameDayBinge) || 0,
+        Number(counters.nightOwlCount) || 0,
+        Number(counters.midnightSnackCount) || 0,
+        Number(counters.earlyBirdCount) || 0,
+        Number(counters.selectorSpins) || 0,
+        counters.twoExtremesAchieved ? 1 : 0,
+        Array.isArray(counters.completedSagas) ? counters.completedSagas.length : 0,
+        Array.isArray(counters.selectorWins) ? counters.selectorWins.join(',') : '',
+        Array.isArray(counters.selectorCompletedKeys) ? counters.selectorCompletedKeys.join(',') : '',
+    ];
+    for (let i = 0; i < movies.length; i += 1) {
+        const m = movies[i];
+        const revLen = String(m.critica || '').trim().length;
+        const genStr = Array.isArray(m.generos) ? m.generos.join('|') : '';
+        parts.push(
+            `m:${Number(m.id_tmdb) || 0}:${m.estado || ''}:${Number(m.puntuacion) || 0}:${Number(m.vote_average) || 0}:${m.favorito ? 1 : 0}:${Number(m.runtime) || 0}:${revLen}:${m.fecha_estreno || ''}:${genStr}`,
+        );
+    }
+    for (let i = 0; i < shows.length; i += 1) {
+        const s = shows[i];
+        const epsLen = Array.isArray(s.capitulos_vistos) ? s.capitulos_vistos.length : 0;
+        const skipLen = Array.isArray(s.capitulos_saltados) ? s.capitulos_saltados.length : 0;
+        const datesLen = (s.capitulos_vistos_fecha && typeof s.capitulos_vistos_fecha === 'object')
+            ? Object.keys(s.capitulos_vistos_fecha).length
+            : 0;
+        const seasonsLen = Array.isArray(s.temporadas) ? s.temporadas.length : 0;
+        const revLen = String(s.critica || '').trim().length;
+        const genStr = Array.isArray(s.generos) ? s.generos.join('|') : '';
+        parts.push(
+            `s:${Number(s.id_tmdb) || 0}:${s.estado || ''}:${epsLen}:${skipLen}:${datesLen}:${seasonsLen}:${Number(s.puntuacion) || 0}:${Number(s.vote_average) || 0}:${s.favorito ? 1 : 0}:${revLen}:${Number(s.episode_run_time) || 0}:${genStr}`,
+        );
+    }
+    for (let i = 0; i < lists.length; i += 1) {
+        parts.push(`l:${Array.isArray(lists[i]?.itemIds) ? lists[i].itemIds.length : 0}`);
+    }
+    return parts.join(';');
+}
+
 export function computeGamificationMetrics() {
     const rt = getAppRuntime();
     const { AppState } = rt;
     const g = getGamificationState();
+    const ticketsProgress = computeVintageTicketsProgress();
+    const memoKey = computeGamificationMetricsFingerprint(AppState, g, ticketsProgressMemo.key || '');
+    if (gamificationMetricsMemo.key === memoKey && gamificationMetricsMemo.value) {
+        gamificationMemoStats.metricsHits += 1;
+        return gamificationMetricsMemo.value;
+    }
+    gamificationMemoStats.metricsMisses += 1;
     const movies = AppState?.movies || [];
     const shows = AppState?.shows || [];
     const lists = AppState?.lists || [];
@@ -896,7 +1130,7 @@ export function computeGamificationMetrics() {
         }
     }
 
-    return {
+    const metrics = {
         watchedMovies,
         classicMoviesCount,
         goldenAgeMoviesCount,
@@ -939,8 +1173,10 @@ export function computeGamificationMetrics() {
         selectorSpins: Math.max(0, Number(g.counters.selectorSpins) || 0),
         selectorCompletedCount: completedWinSet.size,
         twoExtremesAchieved: Boolean(g.counters.twoExtremesAchieved),
-        completedSagasCount: computeVintageTicketsProgress().completedSagasCount,
+        completedSagasCount: ticketsProgress.completedSagasCount,
     };
+    gamificationMetricsMemo = { key: memoKey, value: metrics };
+    return metrics;
 }
 
 function getXpGapForLevel(level) {
@@ -948,9 +1184,21 @@ function getXpGapForLevel(level) {
     return 160 + (l - 1) * 45 + Math.round(Math.pow(l - 1, 1.32) * 8);
 }
 
-export function computeGamificationSummary(metrics = computeGamificationMetrics()) {
+export function computeGamificationSummary(metricsArg = null) {
     const g = getGamificationState();
     const unlocked = g.unlockedAchievements || {};
+    const metrics = metricsArg || computeGamificationMetrics();
+    const unlockedKeys = Object.keys(unlocked).filter(k => Boolean(unlocked[k])).join(',');
+
+    if (
+        gamificationSummaryMemo.value
+        && gamificationSummaryMemo.metricsRef === metrics
+        && gamificationSummaryMemo.key === unlockedKeys
+    ) {
+        gamificationMemoStats.summaryHits += 1;
+        return gamificationSummaryMemo.value;
+    }
+    gamificationMemoStats.summaryMisses += 1;
 
     let achievementXp = 0;
     for (const ach of ACHIEVEMENTS_CATALOG) {
@@ -997,7 +1245,7 @@ export function computeGamificationSummary(metrics = computeGamificationMetrics(
         icon: rank.animalIcon,
     };
 
-    return {
+    const summary = {
         totalXp,
         level,
         rank: rank.title,
@@ -1012,6 +1260,12 @@ export function computeGamificationSummary(metrics = computeGamificationMetrics(
         breakdown,
         metrics,
     };
+    gamificationSummaryMemo = {
+        key: unlockedKeys,
+        metricsRef: metrics,
+        value: summary,
+    };
+    return summary;
 }
 
 const gamificationToastQueue = [];
@@ -1178,15 +1432,16 @@ export function evaluateGamification(options = {}) {
     const ticketsProgress = computeVintageTicketsProgress();
     const metrics = computeGamificationMetrics();
     const prevSummary = computeGamificationSummary(metrics);
-    const prevUnlockedThemes = new Set(
-        GAMIFICATION_THEMES.filter(t => t.isUnlocked(prevSummary, g.unlockedAchievements)).map(t => t.id),
-    );
-    const prevUnlockedPosters = new Set(
-        GAMIFICATION_POSTER_STYLES.filter(p => p.isUnlocked(prevSummary, g.unlockedAchievements)).map(p => p.id),
-    );
-    const prevUnlockedWrapped = new Set(
-        WRAPPED_STYLE_UNLOCKS.filter(w => w.isUnlocked(prevSummary)).map(w => w.id),
-    );
+    const shouldTrackToasts = !silent && Boolean(rt.isGamificationEnabled?.());
+    const prevUnlockedThemes = shouldTrackToasts
+        ? new Set(GAMIFICATION_THEMES.filter(t => t.isUnlocked(prevSummary, g.unlockedAchievements)).map(t => t.id))
+        : null;
+    const prevUnlockedPosters = shouldTrackToasts
+        ? new Set(GAMIFICATION_POSTER_STYLES.filter(p => p.isUnlocked(prevSummary, g.unlockedAchievements)).map(p => p.id))
+        : null;
+    const prevUnlockedWrapped = shouldTrackToasts
+        ? new Set(WRAPPED_STYLE_UNLOCKS.filter(w => w.isUnlocked(prevSummary)).map(w => w.id))
+        : null;
 
     const prevSagaSet = new Set(g.counters.completedSagas || []);
     const newlyCompletedSagas = [];
@@ -1220,7 +1475,9 @@ export function evaluateGamification(options = {}) {
         }
     }
 
-    const nextSummary = computeGamificationSummary(metrics);
+    const nextSummary = newlyUnlocked.length > 0
+        ? computeGamificationSummary(metrics)
+        : prevSummary;
     const prevLevel = Math.max(1, Number(g.lastKnownLevel) || 1);
     const leveledUp = nextSummary.level > prevLevel;
 
