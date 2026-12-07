@@ -11,6 +11,7 @@ export const KNOWN_MODAL_IDS = [
     'selector-winner-modal',
     'app-dialog-modal',
     'episode-rewatch-modal',
+    'shared-list-modal',
 ];
 
 const FOCUSABLE_SELECTOR = [

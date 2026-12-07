@@ -797,7 +797,8 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         await expect(page.locator('#modal-title')).toHaveText('Trending Esqueleto');
         await expect(page.locator('#modal-hero')).not.toHaveClass(/is-skeleton/);
-        await expect(page.locator('#detail-info-panel .tvst-info-genres-tags .tvst-genre-tag')).toHaveText(['Drama']);
+        await expect(page.locator('#modal-hero-genres')).toHaveText('Drama');
+        await expect(page.locator('#detail-info-panel .tvst-info-genres-tags')).toHaveCount(0);
         await expect(page.locator('#detail-info-panel .tvst-info-release-date')).toContainText('10 de febrero de 2025');
 
         // 4b. Serie NO añadida (901) oculta pestaña Episodios, arranca arriba (scrollTop === 0) y diferencia Streaming, Alquiler y Compra
@@ -2157,5 +2158,333 @@ test.describe('SeenIt smoke E2E flow', () => {
 
         expect(pageErrors).toEqual([]);
     });
+
+    test('phase 4: cross-platform recommendations, selector suggestions, shareable/importable lists & clean detail genres', async ({ page, context }) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await context.route('**/config.js', async (route) => route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: 'const CONFIG_TMDB_PROXY = true;\nconst CONFIG_TMDB_CONFIGURED = true;\nconst CONFIG_TMDB_API_KEY = "";\nconst CONFIG_GOOGLE_CLIENT_ID = "";\n',
+        }));
+
+        await context.route('**/api/tmdb/**', async (route) => {
+            const url = route.request().url();
+            if (url.includes('/watch/providers/tv')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png', display_priority: 1 }],
+                    }),
+                });
+            }
+            if (url.includes('/genre/tv/list')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ genres: [{ id: 18, name: 'Drama' }, { id: 80, name: 'Crimen' }] }),
+                });
+            }
+            if (url.includes('/discover/tv')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        page: 1,
+                        total_results: 3,
+                        results: [
+                            {
+                                id: 60059,
+                                name: 'Better Call Saul',
+                                first_air_date: '2015-02-08',
+                                vote_average: 8.7,
+                                genre_ids: [18, 80],
+                                poster_path: '/bcs.jpg',
+                            },
+                            {
+                                id: 60060,
+                                name: 'Serie Solo HBO',
+                                first_air_date: '2024-04-12',
+                                vote_average: 8.5,
+                                genre_ids: [18],
+                                poster_path: '/hbo.jpg',
+                            },
+                            {
+                                id: 1396,
+                                name: 'Breaking Bad',
+                                first_air_date: '2008-01-20',
+                                vote_average: 8.9,
+                                genre_ids: [18, 80],
+                                poster_path: '/bb.jpg',
+                            },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/trending/tv/day')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            {
+                                id: 701,
+                                name: 'Estreno Trending',
+                                first_air_date: '2025-01-10',
+                                vote_average: 7.9,
+                                genre_ids: [18],
+                                poster_path: '/tr.jpg',
+                            },
+                        ],
+                    }),
+                });
+            }
+            if (url.includes('/tv/1396')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 1396,
+                        name: 'Breaking Bad',
+                        overview: 'Un profesor de química.',
+                        first_air_date: '2008-01-20',
+                        vote_average: 8.9,
+                        status: 'Ended',
+                        number_of_seasons: 1,
+                        genres: [{ id: 18, name: 'Drama' }, { id: 80, name: 'Crime' }],
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2008-01-20' }],
+                        recommendations: {
+                            results: [
+                                {
+                                    id: 60059,
+                                    name: 'Better Call Saul',
+                                    first_air_date: '2015-02-08',
+                                    vote_average: 8.7,
+                                    genre_ids: [18, 80],
+                                    poster_path: '/bcs.jpg',
+                                },
+                            ],
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/60060/watch/providers')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: {
+                            ES: {
+                                flatrate: [{ provider_id: 1899, provider_name: 'Max', logo_path: '/max.png' }],
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/701/watch/providers')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: {
+                            ES: {
+                                flatrate: [{ provider_id: 149, provider_name: 'Movistar Plus+', logo_path: '/mov.png' }],
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/60059/watch/providers')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: {
+                            ES: {
+                                flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/60059')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 60059,
+                        name: 'Better Call Saul',
+                        overview: 'El ascenso de Jimmy McGill.',
+                        first_air_date: '2015-02-08',
+                        vote_average: 8.7,
+                        status: 'Ended',
+                        number_of_seasons: 1,
+                        genres: [{ id: 18, name: 'Drama' }, { id: 80, name: 'Crime' }],
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2015-02-08' }],
+                        'watch/providers': {
+                            results: {
+                                ES: {
+                                    flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/nf.png' }],
+                                },
+                            },
+                        },
+                    }),
+                });
+            }
+            if (url.includes('/tv/702')) {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        id: 702,
+                        name: 'Serie Importada Nueva',
+                        overview: 'Nueva serie llegada desde lista compartida.',
+                        first_air_date: '2024-03-01',
+                        vote_average: 8.2,
+                        status: 'Returning Series',
+                        number_of_seasons: 1,
+                        genres: [{ id: 18, name: 'Drama' }],
+                        seasons: [{ season_number: 1, episode_count: 1, air_date: '2024-03-01' }],
+                    }),
+                });
+            }
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [] }) });
+        });
+
+        await page.addInitScript(() => {
+            const seeded = {
+                movies: [],
+                shows: [
+                    {
+                        id_tmdb: 1396,
+                        tipo: 'tv',
+                        titulo: 'Breaking Bad',
+                        estado: 'completed',
+                        favorito: true,
+                        puntuacion: 10,
+                        generos: ['Drama', 'Crimen'],
+                        recommendations: [
+                            { id_tmdb: 60059, tipo: 'tv', titulo: 'Better Call Saul', vote_average: 8.7, generos: ['Drama', 'Crimen'] },
+                        ],
+                        capitulos_vistos: ['S01E01'],
+                        capitulos_saltados: [],
+                        temporadas: [{ numero: 1, especial: false, cantidad_episodios: 1 }],
+                        episodios_emitidos: 1,
+                        updatedAt: '2026-06-01T10:00:00.000Z',
+                    },
+                ],
+                lists: [
+                    {
+                        id: 'lst_seed_1',
+                        name: 'Imprescindibles',
+                        tipo: 'tv',
+                        itemIds: [1396],
+                        coverId: 1396,
+                        updatedAt: '2026-06-01T10:00:00.000Z',
+                    },
+                ],
+                selectorItems: [],
+                preferences: {
+                    mySubscriptions: ['Netflix'],
+                    providerCountry: 'ES',
+                },
+                lastModified: '2026-06-01T10:00:00.000Z',
+            };
+            localStorage.setItem('seenit_data', JSON.stringify(seeded));
+        });
+
+        await page.goto('/');
+        await page.locator('#btn-drive-gate-local').click();
+
+        // 1. Ficha muestra géneros en cabecera pero NO debajo de la descripción
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('.profile-card[data-profile-card="tv:1396"]').click();
+        await expect(page.locator('#modal-hero-genres')).toHaveText('Drama · Crimen');
+        await expect(page.locator('#detail-info-panel .tvst-info-genres-tags')).toHaveCount(0);
+        await page.locator('#detail-modal .tvst-hero-close').click();
+
+        // 2. Explorar muestra «Para ti en tus plataformas» DEBAJO de «Tendencias hoy» y filtrando realmente por plataformas del usuario
+        await page.locator('.tvst-bottom-nav-btn[data-tab="explore"]').click();
+        const forYouSection = page.locator('#explore-for-you-section');
+        await expect(forYouSection).toBeVisible();
+        await expect(forYouSection).toContainText('Para ti en tus plataformas');
+        await expect(forYouSection).toContainText('Better Call Saul');
+        await expect(forYouSection.locator('[data-for-you-id="tv:1396"]')).toHaveCount(0);
+        await expect(forYouSection.locator('[data-for-you-id="tv:60060"]')).toHaveCount(0);
+        await expect(forYouSection.locator('[data-for-you-id="tv:701"]')).toHaveCount(0);
+        await expect(forYouSection.locator('[data-for-you-reason="tv:60059"]')).toContainText('Netflix · Por «Breaking Bad»');
+        const bcsBadgeSlot = forYouSection.locator('[data-for-you-id="tv:60059"] .tvst-poster-provider-slot');
+        await expect(bcsBadgeSlot).toHaveClass(/is-bottom-left/);
+        await expect(bcsBadgeSlot).toHaveClass(/is-compact/);
+
+        const isForYouBelowTrending = await page.evaluate(() => {
+            const container = document.getElementById('search-results');
+            const trendingHero = container?.querySelector('.tvst-trending-hero');
+            const forYou = document.getElementById('explore-for-you-section');
+            if (!trendingHero || !forYou) return false;
+            return Boolean(trendingHero.compareDocumentPosition(forYou) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        expect(isForYouBelowTrending).toBe(true);
+
+        // 3. Perfil -> Selector -> «Recomendadas» permite añadir recomendación al pool
+        await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.locator('#profile-tab-picker').click();
+        await page.locator('#picker-quick-recs-btn').click();
+        await expect(page.locator('#picker-suggestions-wrap')).toContainText('Better Call Saul');
+        await page.locator('#picker-suggestions-wrap .tvst-picker-sugg-card', { hasText: 'Better Call Saul' }).click();
+        await expect(page.locator('#picker-pool-grid')).toContainText('Better Call Saul');
+
+        // 4. Listas: compartir enlace + importar desde JSON con vista previa
+        await page.locator('#profile-tab-series').click();
+        await page.locator('#profile-series-lists .tvst-list-banner').first().click();
+        await expect(page.locator('#list-modal')).toBeVisible();
+        await expect(page.locator('#list-modal .tvst-list-action-btn', { hasText: 'Compartir enlace' })).toBeVisible();
+        await page.locator('#list-modal .tvst-hero-close').click();
+
+        await page.locator('#profile-series-content .tvst-lists-import-btn').click();
+        await expect(page.locator('#shared-list-modal')).toBeVisible();
+        const sharedJsonPayload = JSON.stringify({
+            format: 'seenit-list-v1',
+            list: {
+                name: 'Joyas compartidas',
+                tipo: 'tv',
+                coverId: 702,
+                items: [
+                    { id_tmdb: 1396, tipo: 'tv', titulo: 'Breaking Bad' },
+                    { id_tmdb: 702, tipo: 'tv', titulo: 'Serie Importada Nueva' },
+                ],
+            },
+        });
+        await page.locator('#shared-list-paste-input').fill(sharedJsonPayload);
+        await page.locator('#shared-list-preview-btn').click();
+
+        await expect(page.locator('#shared-list-modal')).toContainText('Joyas compartidas');
+        await expect(page.locator('#shared-list-modal .tvst-shared-list-item-row[data-shared-tmdb-id="1396"]')).toContainText('En tu lista');
+        await expect(page.locator('#shared-list-modal .tvst-shared-list-item-row[data-shared-tmdb-id="702"]')).toContainText('+ Nuevo');
+
+        await page.locator('#shared-list-confirm-import-btn').click();
+        await expect(page.locator('#shared-list-modal')).toBeHidden();
+        await expect(page.locator('#profile-series-lists')).toContainText('Joyas compartidas');
+        await expect(page.locator('#profile-series-container')).toContainText('Serie Importada Nueva');
+
+        // 5. Enlace directo #share-list=<token> abre la vista previa al entrar
+        const token = await page.evaluate(async () => {
+            const payload = { v: 1, n: 'Maratón directo', t: 'tv', items: [[60059, 'Better Call Saul']] };
+            const raw = JSON.stringify(payload);
+            const bytes = new TextEncoder().encode(raw);
+            let bin = '';
+            bytes.forEach((b) => { bin += String.fromCharCode(b); });
+            return `u.${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+        });
+        await page.goto(`/#share-list=${token}`);
+        await expect(page.locator('#shared-list-modal')).toBeVisible();
+        await expect(page.locator('#shared-list-modal')).toContainText('Maratón directo');
+        await expect(page.locator('#shared-list-modal')).toContainText('Better Call Saul');
+
+        expect(pageErrors).toEqual([]);
+    });
 });
+
 

@@ -12662,4 +12662,393 @@ html[data-color-mode="light"] .tvst-epchart-dot-sample.is-masked {
     min-height: 2.15rem;
 }
 
+/* ── Fase 4: Recomendaciones cruzadas y listas compartibles ── */
+.tvst-lists-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
+}
+
+.tvst-lists-import-btn {
+    min-height: 2.5rem;
+    padding: 0.35rem 0.72rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--tvst-text);
+    background: var(--tvst-surface-elevated);
+    border: 1px solid var(--tvst-border);
+    border-radius: 0.5rem;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tvst-lists-import-btn:hover {
+    background: var(--tvst-surface-hover);
+    border-color: var(--tvst-border-strong);
+}
+
+.tvst-picker-quick-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.tvst-for-you-section {
+    margin-top: 1.5rem;
+    margin-bottom: 1rem;
+}
+
+.tvst-for-you-rail {
+    display: flex;
+    gap: 0.75rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 0.2rem 0 0.5rem;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+
+.tvst-for-you-rail::-webkit-scrollbar {
+    display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .tvst-for-you-rail {
+        scrollbar-width: thin;
+        scrollbar-color: var(--tvst-scrollbar) transparent;
+    }
+    .tvst-for-you-rail::-webkit-scrollbar {
+        height: 5px;
+        display: block;
+    }
+    .tvst-for-you-rail::-webkit-scrollbar-thumb {
+        background: var(--tvst-scrollbar);
+        border-radius: 999px;
+    }
+}
+
+.tvst-for-you-card {
+    flex: 0 0 8.25rem;
+    width: 8.25rem;
+    scroll-snap-align: start;
+    cursor: pointer;
+    min-width: 0;
+}
+
+@media (min-width: 768px) {
+    .tvst-for-you-card {
+        flex: 0 0 9.5rem;
+        width: 9.5rem;
+    }
+}
+
+.tvst-for-you-poster-wrap {
+    position: relative;
+    aspect-ratio: 2 / 3;
+    width: 100%;
+    border-radius: 0.72rem;
+    overflow: hidden;
+    background: var(--tvst-surface-elevated);
+    border: 1px solid var(--tvst-border);
+    transition: border-color 0.2s var(--tvst-ease), box-shadow 0.2s var(--tvst-ease);
+}
+
+.tvst-for-you-poster-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.25s var(--tvst-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .tvst-for-you-card:hover .tvst-for-you-poster-wrap {
+        border-color: var(--tvst-border-strong);
+        box-shadow: var(--tvst-card-shadow);
+    }
+    .tvst-for-you-card:hover .tvst-for-you-poster-wrap img {
+        transform: scale(1.04);
+    }
+}
+
+.tvst-for-you-poster-wrap .tvst-add-btn {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    width: 1.85rem;
+    height: 1.85rem;
+    border-radius: 0.48rem;
+    background: rgba(10, 10, 14, 0.86);
+}
+
+.tvst-for-you-poster-wrap .tvst-add-btn svg {
+    width: 0.9rem;
+    height: 0.9rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider-slot {
+    bottom: 0.32rem;
+    left: 0.32rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider {
+    padding: 0.1rem;
+    border-radius: 0.34rem;
+    gap: 0.14rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider-logo,
+.tvst-for-you-poster-wrap .tvst-poster-provider-fallback {
+    width: 1.05rem;
+    height: 1.05rem;
+    border-radius: 0.26rem;
+    font-size: 0.48rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider-more {
+    font-size: 0.52rem;
+    padding: 0 0.14rem 0 0.04rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider.is-rent-buy {
+    width: 1.22rem;
+    height: 1.22rem;
+}
+
+.tvst-for-you-poster-wrap .tvst-poster-provider.is-rent-buy svg {
+    width: 0.68rem;
+    height: 0.68rem;
+}
+
+@media (min-width: 768px) {
+    .tvst-for-you-poster-wrap .tvst-poster-provider-slot {
+        bottom: 0.36rem;
+        left: 0.36rem;
+    }
+
+    .tvst-for-you-poster-wrap .tvst-poster-provider-logo,
+    .tvst-for-you-poster-wrap .tvst-poster-provider-fallback {
+        width: 1.12rem;
+        height: 1.12rem;
+    }
+}
+
+.tvst-for-you-reason {
+    margin: 0.38rem 0 0.1rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--tvst-accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tvst-for-you-title {
+    margin: 0;
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--tvst-text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* ── Shared List Import / Preview Modal ── */
+.tvst-shared-list-sheet {
+    max-width: 34rem;
+}
+
+.tvst-shared-list-content {
+    padding: 1rem 1.25rem 2rem;
+}
+
+.tvst-shared-list-prompt-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.tvst-shared-list-instructions {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: var(--tvst-muted);
+}
+
+.tvst-shared-list-textarea {
+    width: 100%;
+    min-height: 6.5rem;
+    padding: 0.75rem 0.85rem;
+    border-radius: 0.72rem;
+    border: 1px solid var(--tvst-border);
+    background: var(--tvst-surface-elevated);
+    color: var(--tvst-text);
+    font-size: 0.84rem;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+.tvst-shared-list-textarea:focus {
+    outline: none;
+    border-color: var(--tvst-accent);
+}
+
+.tvst-shared-list-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.tvst-shared-list-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--tvst-border);
+}
+
+.tvst-shared-list-type-badge {
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tvst-accent);
+}
+
+.tvst-shared-list-name {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--tvst-text);
+    line-height: 1.25;
+}
+
+.tvst-shared-list-counts {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--tvst-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.tvst-shared-list-items-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    max-height: 46vh;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+}
+
+.tvst-shared-list-item-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.68rem;
+    border: 1px solid var(--tvst-border);
+    background: var(--tvst-surface);
+}
+
+.tvst-shared-list-item-thumb {
+    width: 2.5rem;
+    height: 3.65rem;
+    border-radius: 0.42rem;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: var(--tvst-surface-elevated);
+}
+
+.tvst-shared-list-item-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.tvst-shared-list-item-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.tvst-shared-list-item-title {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--tvst-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tvst-shared-list-item-meta {
+    font-size: 0.74rem;
+    color: var(--tvst-muted);
+}
+
+.tvst-shared-list-badge {
+    flex-shrink: 0;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.tvst-shared-list-badge.is-in {
+    color: var(--tvst-muted);
+}
+
+.tvst-shared-list-badge.is-new {
+    color: var(--tvst-accent);
+}
+
+.tvst-shared-list-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    padding-top: 0.35rem;
+}
+
+.tvst-shared-list-import-btn,
+.tvst-shared-list-file-btn {
+    flex: 1 1 10rem;
+    min-height: 2.75rem;
+    padding: 0.55rem 1rem;
+    border-radius: 0.68rem;
+    font-size: 0.84rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    text-align: center;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.tvst-shared-list-import-btn {
+    background: var(--tvst-accent);
+    border: 1px solid var(--tvst-accent);
+    color: var(--tvst-accent-ink, #fff);
+}
+
+.tvst-shared-list-import-btn:hover {
+    background: var(--tvst-accent-hover);
+}
+
+.tvst-shared-list-file-btn {
+    background: var(--tvst-surface-elevated);
+    border: 1px solid var(--tvst-border);
+    color: var(--tvst-text);
+}
+
+.tvst-shared-list-file-btn:hover {
+    background: var(--tvst-surface-hover);
+}
+
+
 

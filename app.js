@@ -92,10 +92,22 @@ import {
 import {
     extractDetailGenres,
     formatDetailHeaderGenres,
-    renderDetailGenreTagsMarkup,
     renderDetailReleaseDateMarkup,
     translateGenreToSpanish,
 } from './src/core/detail-meta.js';
+import {
+    buildUserTasteProfile,
+    buildExcludedIdSet,
+    getCandidateMatchedPlatforms,
+    formatRecommendationReason,
+    rankCrossRecommendations,
+} from './src/core/recommendations.js';
+import {
+    buildCompactSharedListPayload,
+    encodeSharedListToken,
+    buildSharedListUrl,
+    parseImportedListData,
+} from './src/core/shared-lists.js';
 import { createProviderHydrationQueue } from './src/app/provider-queue.js';
 import { reconcileKeyedChildren } from './src/app/dom-reconcile.js';
 
@@ -141,12 +153,15 @@ const AppState = {
     selectorWinnerKey: null,
     selectorIsSpinning: false,
     selectorSuggestionsOpen: false,
+    selectorRecsOpen: false,
     selectorSearchQuery: '',
     selectorSearchResults: [],
     selectorSearchLoading: false,
     lastSearchResults: [],
     exploreTrendingTab: 'tv',
     trendingCache: { tv: [], movie: [] },
+    forYouCache: { tv: null, movie: null },
+    activeSharedListImport: null,
     exploreFilters: { platform: '', platformKey: '', subsOnly: false, genre: '', genreKey: '', year: '', minRating: '', sort: 'popularity' },
     exploreFiltersOpen: false,
     exploreGenresCache: {},
@@ -2233,6 +2248,7 @@ function syncHashForAppState({ replace = false } = {}) {
 function hasDeepLinkRoute(rawHash) {
     const clean = String(rawHash || '').replace(/^#\/?/, '').trim();
     if (!clean) return false;
+    if (clean.toLowerCase().startsWith('share-list=')) return true;
     const head = (clean.split('/')[0] || '').toLowerCase();
     return ['series', 'movies', 'explore', 'profile', 'settings', 'tv', 'movie', 'person', 'list'].includes(head);
 }
@@ -2245,6 +2261,19 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
         if (!document.getElementById('collectible-modal')?.classList.contains('hidden')) closeCollectibleModal();
         if (!document.getElementById('wrapped-modal')?.classList.contains('hidden')) closeWrappedModal();
         if (!document.getElementById('selector-winner-modal')?.classList.contains('hidden')) closeSelectorWinnerModal();
+
+        if (clean.toLowerCase().startsWith('share-list=')) {
+            const rawToken = clean.slice('share-list='.length).trim();
+            if (!document.getElementById('episode-modal')?.classList.contains('hidden')) closeEpisodeModal();
+            if (!document.getElementById('person-modal')?.classList.contains('hidden')) closePersonModal();
+            if (!document.getElementById('list-modal')?.classList.contains('hidden')) closeListModal();
+            if (!document.getElementById('detail-modal')?.classList.contains('hidden')) closeModal();
+            if (AppState.currentTab !== 'profile') {
+                switchTab('profile', { skipHashSync: true });
+            }
+            await openSharedListPreviewFromToken(rawToken);
+            return;
+        }
 
         const parts = clean ? clean.split('/').map((p) => {
             try { return decodeURIComponent(p); } catch (_) { return p; }
@@ -2314,6 +2343,7 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
         if (!document.getElementById('episode-modal')?.classList.contains('hidden')) closeEpisodeModal();
         if (!document.getElementById('person-modal')?.classList.contains('hidden')) closePersonModal();
         if (!document.getElementById('list-modal')?.classList.contains('hidden')) closeListModal();
+        if (!document.getElementById('shared-list-modal')?.classList.contains('hidden')) closeSharedListModal();
         if (!document.getElementById('detail-modal')?.classList.contains('hidden')) closeModal();
 
         if (head === 'movies') {
@@ -2392,8 +2422,10 @@ async function applyHashRoute(rawHash = window.location.hash, options = {}) {
 async function openInitialRouteAfterBoot() {
     const startTab = getValidStartTab();
     if (hasDeepLinkRoute(INITIAL_URL_HASH)) {
-        const cleanHead = INITIAL_URL_HASH.replace(/^#\/?/, '').split('/')[0].toLowerCase();
-        const isModalRoute = ['tv', 'movie', 'person', 'list'].includes(cleanHead);
+        const cleanRaw = INITIAL_URL_HASH.replace(/^#\/?/, '');
+        const cleanHead = cleanRaw.split('/')[0].toLowerCase();
+        const isModalRoute = ['tv', 'movie', 'person', 'list'].includes(cleanHead)
+            || cleanRaw.toLowerCase().startsWith('share-list=');
         if (isModalRoute) {
             switchTab(startTab, { skipHashSync: true });
             await renderCurrentView();
@@ -2420,6 +2452,9 @@ function closeAllOpenModals() {
     }
     if (typeof closeListModal === 'function' && !document.getElementById('list-modal')?.classList.contains('hidden')) {
         closeListModal();
+    }
+    if (typeof closeSharedListModal === 'function' && !document.getElementById('shared-list-modal')?.classList.contains('hidden')) {
+        closeSharedListModal();
     }
     if (typeof closeListPicker === 'function' && !document.getElementById('list-picker-modal')?.classList.contains('hidden')) {
         closeListPicker();
@@ -2796,7 +2831,6 @@ function updateProviderBadgeSlotsInDom(tipo, idTmdb, itemWithProviders) {
     const safeId = Number(idTmdb) || 0;
     if (!safeId || typeof document === 'undefined') return;
     const slots = document.querySelectorAll(`[data-provider-slot="${safeTipo}:${safeId}"]`);
-    if (!slots.length) return;
     slots.forEach((slot) => {
         const variant = slot.getAttribute('data-provider-variant') || 'poster';
         const nextHtml = renderPosterProviderBadgeMarkup(itemWithProviders, { tipo: safeTipo, variant });
@@ -2804,6 +2838,57 @@ function updateProviderBadgeSlotsInDom(tipo, idTmdb, itemWithProviders) {
             slot.innerHTML = nextHtml;
         }
     });
+    const subs = getPreferences().mySubscriptions || [];
+    const providersKnown = Array.isArray(itemWithProviders?.watch_providers);
+    const matchedPlatforms = getCandidateMatchedPlatforms(itemWithProviders, subs);
+
+    if (subs.length > 0 && providersKnown && matchedPlatforms.length === 0) {
+        const cachedItems = AppState.forYouCache?.[safeTipo]?.items;
+        if (Array.isArray(cachedItems)) {
+            const target = cachedItems.find(i => Number(i?.id_tmdb) === safeId);
+            if (target) {
+                target.watch_providers = itemWithProviders.watch_providers;
+            }
+        }
+        const forYouSection = document.getElementById('explore-for-you-section');
+        if (forYouSection) {
+            const invalidCards = forYouSection.querySelectorAll(`[data-for-you-id="${safeTipo}:${safeId}"]`);
+            if (invalidCards.length) {
+                invalidCards.forEach(card => card.remove());
+                const remaining = forYouSection.querySelectorAll('.tvst-for-you-card').length;
+                if (remaining === 0) {
+                    forYouSection.remove();
+                } else {
+                    const badgeEl = forYouSection.querySelector('.tvst-explore-section-badge');
+                    if (badgeEl) {
+                        badgeEl.textContent = `${remaining} ${remaining === 1 ? 'sugerencia' : 'sugerencias'}`;
+                    }
+                }
+            }
+        }
+    }
+
+    const reasonEls = document.querySelectorAll(`[data-for-you-reason="${safeTipo}:${safeId}"]`);
+    if (reasonEls.length) {
+        reasonEls.forEach((el) => {
+            const seedTitle = el.getAttribute('data-seed-title') || '';
+            const matchedGenresRaw = el.getAttribute('data-matched-genres') || '';
+            const matchedGenres = matchedGenresRaw ? matchedGenresRaw.split('|').filter(Boolean) : [];
+            const genresRaw = el.getAttribute('data-genres') || '';
+            const genres = genresRaw ? genresRaw.split('|').filter(Boolean) : [];
+            const onUserPlatform = matchedPlatforms.length > 0 || el.getAttribute('data-on-user-platform') === '1';
+            const nextReason = formatRecommendationReason(itemWithProviders, {
+                matchedPlatforms,
+                onUserPlatform,
+                seedTitle,
+                matchedGenres,
+                genres,
+            });
+            if (el.textContent !== nextReason) {
+                el.textContent = nextReason;
+            }
+        });
+    }
 }
 
 let providerHydrationQueueInstance = null;
@@ -5956,7 +6041,10 @@ function addToSelectorFromSearch(tipo, id_tmdb) {
         return;
     }
     const candidate = (AppState.selectorSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id)
-        || getLibraryItem(type, id);
+        || getLibraryItem(type, id)
+        || (AppState.trendingCache?.[type] || []).find(r => Number(r.id_tmdb) === id)
+        || (AppState.forYouCache?.[type]?.items || []).find(r => Number(r.id_tmdb) === id)
+        || (AppState.lastSearchResults || []).find(r => r.tipo === type && Number(r.id_tmdb) === id);
     if (candidate) {
         addToSelector(candidate);
     }
@@ -5996,13 +6084,35 @@ function setSelectorFilter(filter) {
     renderProfilePicker();
 }
 
+function syncSelectorQuickButtons() {
+    const listBtn = document.getElementById('picker-quick-library-btn');
+    if (listBtn) {
+        listBtn.textContent = AppState.selectorSuggestionsOpen ? 'Ocultar lista' : 'Desde mi lista';
+        listBtn.classList.toggle('is-active', Boolean(AppState.selectorSuggestionsOpen));
+    }
+    const recsBtn = document.getElementById('picker-quick-recs-btn');
+    if (recsBtn) {
+        recsBtn.textContent = AppState.selectorRecsOpen ? 'Ocultar recomendadas' : 'Recomendadas';
+        recsBtn.classList.toggle('is-active', Boolean(AppState.selectorRecsOpen));
+    }
+}
+
 function toggleSelectorSuggestions() {
     AppState.selectorSuggestionsOpen = !AppState.selectorSuggestionsOpen;
-    renderSelectorSuggestions();
-    const btn = document.getElementById('picker-quick-library-btn');
-    if (btn) {
-        btn.textContent = AppState.selectorSuggestionsOpen ? 'Ocultar lista' : 'Desde mi lista';
+    if (AppState.selectorSuggestionsOpen) {
+        AppState.selectorRecsOpen = false;
     }
+    syncSelectorQuickButtons();
+    renderSelectorSuggestions();
+}
+
+function toggleSelectorRecSuggestions() {
+    AppState.selectorRecsOpen = !AppState.selectorRecsOpen;
+    if (AppState.selectorRecsOpen) {
+        AppState.selectorSuggestionsOpen = false;
+    }
+    syncSelectorQuickButtons();
+    renderSelectorSuggestions();
 }
 
 function getSelectorLocalMatches(query) {
@@ -6154,17 +6264,112 @@ function renderSelectorSearchResults() {
     }).join('');
 }
 
+function getSelectorRecommendedCandidates(filter = 'all', { limit = 16 } = {}) {
+    const targetTypes = filter === 'movie' ? ['movie'] : (filter === 'tv' ? ['tv'] : ['tv', 'movie']);
+    const subs = getPreferences().mySubscriptions || [];
+    const selectorIdsByType = {
+        tv: new Set((AppState.selectorItems || []).filter(i => i.tipo === 'tv').map(i => Number(i.id_tmdb))),
+        movie: new Set((AppState.selectorItems || []).filter(i => i.tipo === 'movie').map(i => Number(i.id_tmdb))),
+    };
+
+    const collected = [];
+    for (const mType of targetTypes) {
+        const tasteProfile = buildUserTasteProfile(AppState.movies, AppState.shows, mType);
+        if (!tasteProfile.hasSignals && !subs.length) continue;
+
+        const excludedIds = buildExcludedIdSet(AppState.movies, AppState.shows, AppState.deletedIds, mType);
+        for (const sid of selectorIdsByType[mType]) {
+            excludedIds.add(sid);
+        }
+
+        const rawPool = [
+            ...(AppState.forYouCache?.[mType]?.items || []),
+            ...(AppState.trendingCache?.[mType] || []),
+            ...(AppState.lastSearchResults || []).filter(r => r.tipo === mType),
+        ];
+        const enrichedPool = rawPool.map((item) => {
+            const id = Number(item?.id_tmdb);
+            if (!id) return item;
+            if (Array.isArray(item.watch_providers) && item.watch_providers.length) return item;
+            const cached = typeof window.getCachedWatchProviders === 'function'
+                ? window.getCachedWatchProviders(mType, id)
+                : null;
+            return Array.isArray(cached) ? { ...item, watch_providers: cached } : item;
+        });
+
+        const ranked = rankCrossRecommendations({
+            discoverPool: enrichedPool,
+            tasteProfile,
+            mySubscriptions: subs,
+            excludedIds,
+            mediaType: mType,
+            limit,
+            discoverCameFromUserSubs: Boolean(AppState.forYouCache?.[mType]?.discoverCameFromUserSubs),
+        });
+        collected.push(...ranked);
+    }
+
+    collected.sort((a, b) => (
+        (Number(b._affinityScore) || 0) - (Number(a._affinityScore) || 0)
+        || (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0)
+    ));
+    return collected.slice(0, limit);
+}
+
 function renderSelectorSuggestions() {
     const wrap = document.getElementById('picker-suggestions-wrap');
     if (!wrap) return;
 
-    if (!AppState.selectorSuggestionsOpen) {
+    if (!AppState.selectorSuggestionsOpen && !AppState.selectorRecsOpen) {
         wrap.classList.add('hidden');
         wrap.innerHTML = '';
         return;
     }
 
     const filter = AppState.selectorFilter;
+
+    if (AppState.selectorRecsOpen) {
+        const targetTypes = filter === 'movie' ? ['movie'] : (filter === 'tv' ? ['tv'] : ['tv', 'movie']);
+        targetTypes.forEach((mType) => {
+            if (!AppState.forYouCache?.[mType]) {
+                void ensureForYouDiscoverPool(mType).then((changed) => {
+                    if (changed && AppState.selectorRecsOpen && AppState.currentTab === 'profile' && AppState.currentProfileTab === 'picker') {
+                        renderSelectorSuggestions();
+                    }
+                });
+            }
+        });
+
+        const recs = getSelectorRecommendedCandidates(filter, { limit: 16 });
+        wrap.classList.remove('hidden');
+        if (!recs.length) {
+            wrap.innerHTML = '<p class="tvst-picker-search-msg">Valora o marca como favoritas algunas series o películas para ver recomendaciones aquí.</p>';
+            return;
+        }
+
+        wrap.innerHTML = `
+            <div class="tvst-picker-suggestions-rail">
+                ${recs.map((item) => {
+                    const tipo = item.tipo === 'movie' ? 'movie' : 'tv';
+                    const id = Number(item.id_tmdb);
+                    const poster = safeUrl(item.portada);
+                    return `
+                        <article class="tvst-picker-sugg-card" onclick="addToSelectorFromSearch('${tipo}', ${id})">
+                            <div class="tvst-picker-sugg-poster-wrap">
+                                ${poster
+                                    ? `<img src="${escapeHtml(poster)}" alt="${escapeHtml(item.titulo || '')}" loading="lazy">`
+                                    : `<div class="tvst-picker-sugg-fallback">${tipo === 'movie' ? UI_ICONS.film : UI_ICONS.tv}</div>`}
+                                <span class="tvst-picker-sugg-plus" aria-hidden="true">${UI_ICONS.plus}</span>
+                            </div>
+                            <p class="tvst-picker-sugg-title">${escapeHtml(item.titulo || 'Sin título')}</p>
+                        </article>
+                    `;
+                }).join('')}
+            </div>
+        `;
+        return;
+    }
+
     const poolCandidates = [];
     if (filter !== 'tv') {
         AppState.movies
@@ -6410,10 +6615,7 @@ function renderProfilePicker() {
         }
     }
 
-    const quickBtn = document.getElementById('picker-quick-library-btn');
-    if (quickBtn) {
-        quickBtn.textContent = AppState.selectorSuggestionsOpen ? 'Ocultar lista' : 'Desde mi lista';
-    }
+    syncSelectorQuickButtons();
 
     renderSelectorSearchResults();
     renderSelectorSuggestions();
@@ -7065,6 +7267,353 @@ function exportSelectedList() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast('Lista exportada', 'success');
+}
+
+async function copyTextWithFallback(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (_) {
+            // Fallback below
+        }
+    }
+    if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let copied = false;
+        try {
+            copied = document.execCommand('copy');
+        } catch (_) {
+            copied = false;
+        }
+        ta.remove();
+        return copied;
+    }
+    return false;
+}
+
+async function shareSelectedList() {
+    const list = AppState.lists.find(l => l.id === AppState.selectedListId);
+    if (!list) {
+        showToast('Abre una lista primero', 'info');
+        return;
+    }
+    if (!(list.itemIds || []).length) {
+        showToast('Añade al menos un título para compartir', 'info');
+        return;
+    }
+
+    try {
+        const token = await encodeSharedListToken(list, getLibraryItem);
+        const url = buildSharedListUrl(token);
+
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+                await navigator.share({
+                    title: `${list.name} · SeenIt`,
+                    text: `Mira mi lista «${list.name}» en SeenIt`,
+                    url,
+                });
+                return;
+            } catch (err) {
+                if (err?.name === 'AbortError') return;
+            }
+        }
+
+        const copied = await copyTextWithFallback(url);
+        if (copied) {
+            showToast('Enlace de lista copiado al portapapeles', 'success');
+        } else {
+            await showPromptDialog({
+                title: 'Compartir enlace',
+                defaultValue: url,
+                placeholder: url,
+                confirmText: 'Cerrar',
+            });
+        }
+    } catch (error) {
+        console.error('[Lists] Error compartiendo lista:', error);
+        showToast('No se pudo generar el enlace compartido', 'error');
+    }
+}
+
+function openSharedListImportPrompt(preferredTipo = 'tv') {
+    const modal = document.getElementById('shared-list-modal');
+    const content = document.getElementById('shared-list-modal-content');
+    const titleEl = document.getElementById('shared-list-modal-title');
+    if (!modal || !content) return;
+
+    AppState.activeSharedListImport = {
+        step: 'prompt',
+        preferredTipo: preferredTipo === 'movie' ? 'movie' : 'tv',
+        parsed: null,
+    };
+    if (titleEl) titleEl.textContent = 'Importar lista';
+
+    content.innerHTML = `
+        <div class="tvst-shared-list-prompt-box">
+            <p class="tvst-shared-list-instructions">Pega el enlace compartido de SeenIt o el contenido de un archivo JSON exportado de lista, o selecciona el archivo directamente.</p>
+            <textarea id="shared-list-paste-input" class="tvst-shared-list-textarea" placeholder="Pega aquí el enlace (#share-list=...) o JSON de lista…" aria-label="Enlace o JSON de lista"></textarea>
+            <input type="file" id="shared-list-file-input" accept=".json,application/json" class="hidden" onchange="handleSharedListFileSelect(event)">
+            <div class="tvst-shared-list-actions">
+                <button type="button" class="tvst-shared-list-file-btn" onclick="document.getElementById('shared-list-file-input')?.click()">Elegir archivo JSON</button>
+                <button type="button" id="shared-list-preview-btn" class="tvst-shared-list-import-btn" onclick="submitSharedListPromptInput()">Previsualizar</button>
+            </div>
+        </div>
+    `;
+    modal.classList.remove('hidden');
+    activateModalFocus('shared-list-modal');
+}
+
+function closeSharedListModal() {
+    document.getElementById('shared-list-modal')?.classList.add('hidden');
+    AppState.activeSharedListImport = null;
+    deactivateModalFocus('shared-list-modal');
+}
+
+async function submitSharedListPromptInput() {
+    const input = document.getElementById('shared-list-paste-input');
+    const raw = input?.value || '';
+    try {
+        const parsed = await parseImportedListData(raw);
+        renderSharedListPreview(parsed);
+    } catch (error) {
+        showToast(error?.message || 'No se pudo leer la lista', 'error');
+    }
+}
+
+async function handleSharedListFileSelect(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    try {
+        const text = await file.text();
+        const parsed = await parseImportedListData(text);
+        renderSharedListPreview(parsed);
+    } catch (error) {
+        showToast(error?.message || 'Archivo JSON inválido', 'error');
+    } finally {
+        if (event?.target) event.target.value = '';
+    }
+}
+
+async function openSharedListPreviewFromToken(rawToken) {
+    try {
+        const parsed = await parseImportedListData(`#share-list=${rawToken}`);
+        renderSharedListPreview(parsed);
+        const modal = document.getElementById('shared-list-modal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            activateModalFocus('shared-list-modal');
+        }
+    } catch (error) {
+        showToast(error?.message || 'El enlace compartido no es válido', 'error');
+    }
+}
+
+function renderSharedListPreview(parsedData, { skipHydrate = false } = {}) {
+    const modal = document.getElementById('shared-list-modal');
+    const content = document.getElementById('shared-list-modal-content');
+    const titleEl = document.getElementById('shared-list-modal-title');
+    if (!modal || !content || !parsedData) return;
+
+    const previewItems = (parsedData.items || []).map((entry) => {
+        const lib = getLibraryItem(parsedData.tipo, entry.id_tmdb);
+        return {
+            ...entry,
+            titulo: lib?.titulo || entry.titulo || `TMDB #${entry.id_tmdb}`,
+            portada: lib?.portada || lib?.poster || entry.portada || null,
+            fecha_estreno: lib?.fecha_estreno || entry.fecha_estreno || null,
+            vote_average: lib?.vote_average ?? entry.vote_average ?? null,
+            inLibrary: Boolean(lib),
+        };
+    });
+
+    const normalizedPreview = {
+        ...parsedData,
+        items: previewItems,
+    };
+
+    AppState.activeSharedListImport = {
+        step: 'preview',
+        preferredTipo: parsedData.tipo,
+        parsed: normalizedPreview,
+    };
+
+    const typeLabel = parsedData.tipo === 'movie' ? 'Películas' : 'Series';
+    const inLibCount = previewItems.filter(i => i.inLibrary).length;
+    const newCount = previewItems.length - inLibCount;
+    if (titleEl) titleEl.textContent = 'Vista previa de lista';
+
+    content.innerHTML = `
+        <div class="tvst-shared-list-preview">
+            <div class="tvst-shared-list-summary">
+                <span class="tvst-shared-list-type-badge">Lista compartida · ${escapeHtml(typeLabel)}</span>
+                <h3 class="tvst-shared-list-name">${escapeHtml(parsedData.name)}</h3>
+                <p class="tvst-shared-list-counts">${previewItems.length} ${previewItems.length === 1 ? 'título' : 'títulos'} · ${newCount} ${newCount === 1 ? 'nuevo' : 'nuevos'} · ${inLibCount} ya en tu biblioteca</p>
+            </div>
+            <div class="tvst-shared-list-items-scroll">
+                ${previewItems.map((entry) => {
+                    const poster = safeUrl(entry.portada);
+                    const year = getItemYearString(entry);
+                    return `
+                        <div class="tvst-shared-list-item-row" data-shared-tmdb-id="${Number(entry.id_tmdb)}">
+                            <div class="tvst-shared-list-item-thumb">
+                                ${poster
+                                    ? `<img src="${escapeHtml(poster)}" alt="" loading="lazy">`
+                                    : `<div class="tvst-poster-fallback">${escapeHtml((entry.titulo || '?').slice(0, 1))}</div>`}
+                            </div>
+                            <div class="tvst-shared-list-item-info">
+                                <span class="tvst-shared-list-item-title">${escapeHtml(entry.titulo)}</span>
+                                ${year ? `<span class="tvst-shared-list-item-meta">${escapeHtml(year)}</span>` : ''}
+                            </div>
+                            <span class="tvst-shared-list-badge ${entry.inLibrary ? 'is-in' : 'is-new'}">
+                                ${entry.inLibrary ? 'En tu lista' : '+ Nuevo'}
+                            </span>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+            <div class="tvst-shared-list-actions">
+                <button type="button" class="tvst-shared-list-file-btn" onclick="closeSharedListModal()">Cancelar</button>
+                <button type="button" id="shared-list-confirm-import-btn" class="tvst-shared-list-import-btn" onclick="confirmImportSharedList()">Importar lista</button>
+            </div>
+        </div>
+    `;
+
+    modal.classList.remove('hidden');
+    if (!skipHydrate && (typeof hasTmdbConfig !== 'function' || hasTmdbConfig())) {
+        const missingPoster = previewItems.filter(i => !i.inLibrary && (!i.portada || i.titulo.startsWith('TMDB #'))).slice(0, 10);
+        if (missingPoster.length) {
+            void hydrateSharedListPreviewItems(normalizedPreview, missingPoster);
+        }
+    }
+}
+
+async function hydrateSharedListPreviewItems(previewData, missingItems) {
+    const fetchFn = previewData.tipo === 'movie'
+        ? (typeof getMovieDetails === 'function' ? getMovieDetails : null)
+        : (typeof getTVDetails === 'function' ? getTVDetails : null);
+    if (!fetchFn) return;
+
+    let changed = false;
+    await mapPool(missingItems, 3, async (entry) => {
+        try {
+            const details = await fetchFn(entry.id_tmdb);
+            if (!details) return;
+            if (details.titulo) entry.titulo = details.titulo;
+            if (details.portada) entry.portada = details.portada;
+            if (details.fecha_estreno) entry.fecha_estreno = details.fecha_estreno;
+            if (details.vote_average != null) entry.vote_average = details.vote_average;
+            entry._hydratedDetails = details;
+            changed = true;
+        } catch (_) {
+            // Keep basic fallback metadata
+        }
+    });
+
+    if (changed
+        && AppState.activeSharedListImport?.step === 'preview'
+        && AppState.activeSharedListImport?.parsed?.name === previewData.name) {
+        renderSharedListPreview(previewData, { skipHydrate: true });
+    }
+}
+
+async function confirmImportSharedList() {
+    const parsed = AppState.activeSharedListImport?.parsed;
+    if (!parsed) return;
+
+    const btn = document.getElementById('shared-list-confirm-import-btn');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Importando…';
+    }
+
+    try {
+        const tipo = parsed.tipo === 'movie' ? 'movie' : 'tv';
+        const itemsToImport = parsed.items || [];
+        const newList = createList(parsed.name, tipo);
+        let addedToLibCount = 0;
+
+        const missingItems = itemsToImport.filter(entry => !getLibraryItem(tipo, entry.id_tmdb));
+        const fetchFn = (typeof hasTmdbConfig !== 'function' || hasTmdbConfig())
+            ? (tipo === 'movie'
+                ? (typeof getMovieDetails === 'function' ? getMovieDetails : null)
+                : (typeof getTVDetails === 'function' ? getTVDetails : null))
+            : null;
+
+        await mapPool(missingItems, 4, async (entry) => {
+            let details = entry._hydratedDetails || null;
+            if (!details && fetchFn) {
+                try {
+                    details = await fetchFn(entry.id_tmdb);
+                } catch (_) {
+                    details = null;
+                }
+            }
+            const base = details || {
+                id_tmdb: entry.id_tmdb,
+                tipo,
+                titulo: entry.titulo || `TMDB #${entry.id_tmdb}`,
+                portada: entry.portada || null,
+                fecha_estreno: entry.fecha_estreno || null,
+                vote_average: entry.vote_average ?? null,
+            };
+            base.estado = 'pending';
+            const normalized = touchUpdatedAt(
+                tipo === 'movie' ? normalizeStoredMovie(base) : normalizeStoredShow(base),
+            );
+            clearItemTombstone(tipo, normalized.id_tmdb);
+            if (tipo === 'movie') {
+                if (!AppState.movies.some(m => Number(m.id_tmdb) === normalized.id_tmdb)) {
+                    AppState.movies.push(normalized);
+                    addedToLibCount += 1;
+                }
+            } else if (!AppState.shows.some(s => Number(s.id_tmdb) === normalized.id_tmdb)) {
+                AppState.shows.push(normalized);
+                addedToLibCount += 1;
+            }
+        });
+
+        newList.itemIds = itemsToImport
+            .map(entry => Number(entry.id_tmdb))
+            .filter(id => Number.isFinite(id) && id > 0 && Boolean(getLibraryItem(tipo, id)));
+        newList.coverId = newList.itemIds.includes(Number(parsed.coverId))
+            ? Number(parsed.coverId)
+            : (newList.itemIds[0] || null);
+        touchUpdatedAt(newList);
+
+        invalidateTimelineCaches();
+        saveLocalData();
+        evaluateGamification();
+        syncToDrive();
+        closeSharedListModal();
+
+        if (AppState.currentTab !== 'profile') {
+            switchTab('profile', { skipHashSync: true });
+        }
+        switchProfileTab(tipo === 'movie' ? 'movies' : 'series');
+        renderProfileLists();
+        renderCurrentView();
+        showToast(
+            addedToLibCount > 0
+                ? `Lista «${newList.name}» importada (${addedToLibCount} nuevos títulos)`
+                : `Lista «${newList.name}» importada`,
+            'success',
+        );
+    } catch (error) {
+        console.error('[Lists] Error importando lista compartida:', error);
+        showToast('No se pudo importar la lista', 'error');
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Importar lista';
+        }
+    }
 }
 
 function openListPicker() {
@@ -8633,7 +9182,6 @@ function renderDetailInfo(item) {
         <div class="tvst-info-section">
             <h3>Descripción</h3>
             <p class="tvst-info-overview">${escapeHtml(overview)}</p>
-            ${renderDetailGenreTagsMarkup(item)}
             ${renderDetailReleaseDateMarkup(item, { defaultCountry: getPreferredProviderCountry() })}
         </div>
         <div id="detail-tags-root">${renderDetailTagsSection(item, inLibrary)}</div>
@@ -10226,6 +10774,220 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
     `;
 }
 
+const forYouFetchInflight = { tv: null, movie: null };
+
+function getForYouCacheSignature(mediaType = 'tv') {
+    const subs = (getPreferences().mySubscriptions || []).join(',');
+    return `${mediaType}:${AppState.libraryRevision}:${subs}:${getPreferredProviderCountry()}`;
+}
+
+async function ensureForYouDiscoverPool(mediaType = 'tv') {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    if (typeof window.discoverMedia !== 'function' || (typeof hasTmdbConfig === 'function' && !hasTmdbConfig())) {
+        return false;
+    }
+
+    const sig = getForYouCacheSignature(type);
+    if (AppState.forYouCache?.[type]?.sig === sig) {
+        return false;
+    }
+
+    const tasteProfile = buildUserTasteProfile(AppState.movies, AppState.shows, type);
+    const subs = getPreferences().mySubscriptions || [];
+    if (!tasteProfile.hasSignals && !subs.length) {
+        AppState.forYouCache[type] = { sig, items: [], discoverCameFromUserSubs: false };
+        return false;
+    }
+
+    if (forYouFetchInflight[type]) {
+        return forYouFetchInflight[type];
+    }
+
+    forYouFetchInflight[type] = (async () => {
+        try {
+            const country = getPreferredProviderCountry();
+            let providerIds = [];
+            if (subs.length) {
+                if (typeof window.resolveSubscriptionProviderIds === 'function') {
+                    providerIds = await window.resolveSubscriptionProviderIds(subs, type, country);
+                }
+                if (!providerIds.length) {
+                    if (!AppState.forYouCache || typeof AppState.forYouCache !== 'object') {
+                        AppState.forYouCache = { tv: null, movie: null };
+                    }
+                    AppState.forYouCache[type] = { sig, items: [], discoverCameFromUserSubs: false };
+                    return true;
+                }
+            }
+
+            const genreId = tasteProfile.topGenreIds?.[0] || '';
+            const primaryResp = await window.discoverMedia(type, {
+                genreId,
+                providerIds,
+                watchRegion: country,
+                minRating: 6.5,
+                sortBy: 'popularity',
+                limit: 20,
+            });
+            const primaryItems = Array.isArray(primaryResp?.results) ? primaryResp.results : [];
+            let merged = primaryItems.map(item => ({ ...item, _fromSubsDiscover: providerIds.length > 0 }));
+
+            if (genreId && merged.length < 6) {
+                try {
+                    const fallbackResp = await window.discoverMedia(type, {
+                        providerIds,
+                        watchRegion: country,
+                        minRating: 6.0,
+                        sortBy: 'popularity',
+                        limit: 20,
+                    });
+                    const extraItems = Array.isArray(fallbackResp?.results) ? fallbackResp.results : [];
+                    const seenIds = new Set(merged.map(i => Number(i.id_tmdb)));
+                    for (const extra of extraItems) {
+                        const eid = Number(extra?.id_tmdb);
+                        if (!eid || seenIds.has(eid)) continue;
+                        seenIds.add(eid);
+                        merged.push({ ...extra, _fromSubsDiscover: providerIds.length > 0 });
+                    }
+                } catch (_) {
+                    // Ignore fallback failure
+                }
+            }
+
+            if (subs.length && tasteProfile.seedMap instanceof Map && tasteProfile.seedMap.size > 0 && typeof window.getWatchProviders === 'function') {
+                const excludedIds = buildExcludedIdSet(AppState.movies, AppState.shows, AppState.deletedIds, type);
+                const mergedIds = new Set(merged.map(i => Number(i.id_tmdb)));
+                const topSeeds = [...tasteProfile.seedMap.values()]
+                    .sort((a, b) => (b.sourceWeight || 0) - (a.sourceWeight || 0))
+                    .map(entry => entry.item)
+                    .filter(item => item && !excludedIds.has(Number(item.id_tmdb)) && !mergedIds.has(Number(item.id_tmdb)))
+                    .slice(0, 6);
+
+                if (topSeeds.length) {
+                    await mapPool(topSeeds, 3, async (seedItem) => {
+                        const sid = Number(seedItem.id_tmdb);
+                        let providers = typeof window.getCachedWatchProviders === 'function'
+                            ? window.getCachedWatchProviders(type, sid)
+                            : null;
+                        if (!Array.isArray(providers)) {
+                            try {
+                                providers = await window.getWatchProviders(type, sid);
+                            } catch (_) {
+                                providers = null;
+                            }
+                        }
+                        if (Array.isArray(providers)) {
+                            const withProviders = { ...seedItem, watch_providers: providers };
+                            if (getCandidateMatchedPlatforms(withProviders, subs).length > 0) {
+                                merged.push(withProviders);
+                            }
+                        }
+                    });
+                }
+            }
+
+            if (!AppState.forYouCache || typeof AppState.forYouCache !== 'object') {
+                AppState.forYouCache = { tv: null, movie: null };
+            }
+            AppState.forYouCache[type] = {
+                sig,
+                items: merged,
+                discoverCameFromUserSubs: providerIds.length > 0,
+            };
+            return true;
+        } catch (_) {
+            return false;
+        } finally {
+            forYouFetchInflight[type] = null;
+        }
+    })();
+
+    return forYouFetchInflight[type];
+}
+
+function getExploreForYouRecommendations(mediaType = 'tv', { limit = 12 } = {}) {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
+    const tasteProfile = buildUserTasteProfile(AppState.movies, AppState.shows, type);
+    const subs = getPreferences().mySubscriptions || [];
+    if (!tasteProfile.hasSignals && !subs.length) return [];
+
+    const sig = getForYouCacheSignature(type);
+    const validCache = AppState.forYouCache?.[type]?.sig === sig ? AppState.forYouCache[type] : null;
+    const excludedIds = buildExcludedIdSet(AppState.movies, AppState.shows, AppState.deletedIds, type);
+    const rawPool = [
+        ...(validCache?.items || []),
+        ...(AppState.trendingCache?.[type] || []),
+    ];
+    const enrichedPool = rawPool.map((item) => {
+        const id = Number(item?.id_tmdb);
+        if (!id) return item;
+        if (Array.isArray(item.watch_providers)) return item;
+        const cached = typeof window.getCachedWatchProviders === 'function'
+            ? window.getCachedWatchProviders(type, id)
+            : null;
+        return Array.isArray(cached) ? { ...item, watch_providers: cached } : item;
+    });
+
+    return rankCrossRecommendations({
+        discoverPool: enrichedPool,
+        tasteProfile,
+        mySubscriptions: subs,
+        excludedIds,
+        mediaType: type,
+        limit,
+        discoverCameFromUserSubs: Boolean(validCache?.discoverCameFromUserSubs),
+    });
+}
+
+function renderForYouSectionMarkup(recs = [], mediaType = 'tv') {
+    if (!Array.isArray(recs) || !recs.length) return '';
+    return `
+        <section class="tvst-for-you-section" id="explore-for-you-section" aria-label="Para ti en tus plataformas">
+            <div class="tvst-explore-section-head">
+                <h2 class="tvst-explore-section-title">Para ti en tus plataformas</h2>
+                <span class="tvst-explore-section-badge">${recs.length} sugerencias</span>
+            </div>
+            <div class="tvst-for-you-rail">
+                ${recs.map((item) => {
+                    const tipo = item.tipo === 'movie' ? 'movie' : 'tv';
+                    const idTmdb = Number(item.id_tmdb) || 0;
+                    const added = isItemAlreadyAdded(tipo, idTmdb);
+                    const posterUrl = safeUrl(item.portada || item.backdrop);
+                    const slotHtml = renderPosterProviderSlotMarkup(item, {
+                        tipo,
+                        variant: 'compact',
+                        placement: 'bottom-left',
+                    });
+                    const genresAttr = escapeHtml(extractDetailGenres(item).join('|'));
+                    const matchedGenresAttr = escapeHtml((item._matchedGenres || []).join('|'));
+                    return `
+                        <article class="tvst-for-you-card" data-for-you-id="${tipo}:${idTmdb}" onclick="openDetail('${tipo}', ${idTmdb})">
+                            <div class="tvst-for-you-poster-wrap">
+                                ${posterUrl
+                                    ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(item.titulo || '')}" loading="lazy">`
+                                    : `<div class="tvst-poster-fallback">${tipo === 'movie' ? UI_ICONS.film : UI_ICONS.tv}</div>`}
+                                <button type="button"
+                                    class="tvst-add-btn${added ? ' is-added' : ''}"
+                                    ${added ? 'disabled' : ''}
+                                    onclick="event.stopPropagation();${added ? '' : `addItem('${tipo}', ${idTmdb})`}"
+                                    aria-label="${added ? 'Ya añadido' : 'Añadir'}">${added ? UI_ICONS.check : UI_ICONS.plus}</button>
+                                ${slotHtml}
+                            </div>
+                            <p class="tvst-for-you-reason"
+                                data-for-you-reason="${tipo}:${idTmdb}"
+                                data-seed-title="${escapeHtml(item._seedTitle || '')}"
+                                data-matched-genres="${matchedGenresAttr}"
+                                data-genres="${genresAttr}"
+                                data-on-user-platform="${item._onUserPlatform ? '1' : '0'}">${escapeHtml(item._reason || 'Recomendado para ti')}</p>
+                            <h3 class="tvst-for-you-title">${escapeHtml(item.titulo || 'Sin título')}</h3>
+                        </article>
+                    `;
+                }).join('')}
+            </div>
+        </section>
+    `;
+}
+
 async function renderExplore() {
     const list = document.getElementById('search-results');
     const input = document.getElementById('search-input');
@@ -10389,15 +11151,38 @@ async function renderExplore() {
         return;
     }
 
+    const triggerBackgroundForYou = () => {
+        if (AppState.forYouCache?.[mediaType]?.sig === getForYouCacheSignature(mediaType)) return;
+        void ensureForYouDiscoverPool(mediaType).then((updated) => {
+            if (!updated) return;
+            const liveQuery = (document.getElementById('search-input')?.value || '').trim();
+            if (AppState.currentTab !== 'explore' || liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || hasActiveExploreFilters(AppState.exploreFilters)) {
+                return;
+            }
+            const nextTrending = AppState.trendingCache?.[mediaType] || [];
+            const nextRecs = getExploreForYouRecommendations(mediaType);
+            if (!nextTrending.length && !nextRecs.length) return;
+            const nextForYouHtml = renderForYouSectionMarkup(nextRecs, mediaType);
+            list.className = 'tvst-trending-view';
+            list.innerHTML = `${renderTrendingShowcase(nextTrending, { mediaType })}${nextForYouHtml}`;
+            void hydrateExploreProviderBadges([...nextTrending, ...nextRecs], { limit: 20 });
+        });
+    };
+
     const cachedList = AppState.trendingCache?.[mediaType] || [];
     if (cachedList.length) {
+        const forYouRecs = getExploreForYouRecommendations(mediaType);
+        const forYouHtml = renderForYouSectionMarkup(forYouRecs, mediaType);
         list.className = 'tvst-trending-view';
-        list.innerHTML = renderTrendingShowcase(cachedList, { mediaType });
-        void hydrateExploreProviderBadges(cachedList, { limit: 10 });
+        list.innerHTML = `${renderTrendingShowcase(cachedList, { mediaType })}${forYouHtml}`;
+        void hydrateExploreProviderBadges([...cachedList, ...forYouRecs], { limit: 20 });
+        triggerBackgroundForYou();
         return;
     }
 
     const sectionTitle = mediaType === 'movie' ? 'Tendencias hoy · Películas' : 'Tendencias hoy · Series';
+    const initialForYouRecs = getExploreForYouRecommendations(mediaType);
+    const initialForYouHtml = renderForYouSectionMarkup(initialForYouRecs, mediaType);
     list.className = 'tvst-trending-view';
     list.innerHTML = `
         <div class="tvst-explore-section-head">
@@ -10405,6 +11190,7 @@ async function renderExplore() {
             <span class="tvst-explore-section-badge">Top 10 · TMDB</span>
         </div>
         ${renderExploreTrendingSkeleton({ gridCount: 6 })}
+        ${initialForYouHtml}
     `;
 
     try {
@@ -10413,7 +11199,10 @@ async function renderExplore() {
                 trendingFetchInflight[mediaType] = null;
             });
         }
-        const trending = await trendingFetchInflight[mediaType];
+        const [trending] = await Promise.all([
+            trendingFetchInflight[mediaType],
+            ensureForYouDiscoverPool(mediaType),
+        ]);
         const normalized = Array.isArray(trending) ? trending.slice(0, 10) : [];
         if (!AppState.trendingCache || typeof AppState.trendingCache !== 'object') {
             AppState.trendingCache = { tv: [], movie: [] };
@@ -10423,10 +11212,13 @@ async function renderExplore() {
         const liveQuery = (document.getElementById('search-input')?.value || '').trim();
         if (liveQuery.length > 0 || AppState.exploreTrendingTab !== mediaType || hasActiveExploreFilters(AppState.exploreFilters)) return;
 
-        if (normalized.length) {
+        const forYouRecs = getExploreForYouRecommendations(mediaType);
+        const forYouHtml = renderForYouSectionMarkup(forYouRecs, mediaType);
+
+        if (normalized.length || forYouRecs.length) {
             list.className = 'tvst-trending-view';
-            list.innerHTML = renderTrendingShowcase(normalized, { mediaType });
-            void hydrateExploreProviderBadges(normalized, { limit: 10 });
+            list.innerHTML = `${renderTrendingShowcase(normalized, { mediaType })}${forYouHtml}`;
+            void hydrateExploreProviderBadges([...normalized, ...forYouRecs], { limit: 20 });
         } else {
             list.className = 'tvst-search-list';
             list.innerHTML = emptyState(
@@ -11379,7 +12171,9 @@ function mergeDetailItem(existingItem, freshDetails) {
             ...(existingItem.credits || {}),
             ...(freshDetails.credits || {}),
         },
-        recommendations: freshDetails.recommendations || existingItem.recommendations || [],
+        recommendations: (Array.isArray(freshDetails?.recommendations) && freshDetails.recommendations.length)
+            ? freshDetails.recommendations
+            : (Array.isArray(existingItem?.recommendations) ? existingItem.recommendations : []),
         videos: Array.isArray(freshDetails.videos) ? freshDetails.videos : (Array.isArray(existingItem.videos) ? existingItem.videos : []),
         paises: Array.isArray(freshDetails?.paises)
             ? freshDetails.paises
@@ -13127,6 +13921,7 @@ function setupEventListeners() {
             'episode-modal': () => closeEpisodeModal(),
             'person-modal': () => closePersonModal(),
             'list-modal': () => closeListModal(),
+            'shared-list-modal': () => closeSharedListModal(),
             'list-picker-modal': () => closeListPicker(),
             'collectible-modal': () => closeCollectibleModal(),
             'wrapped-modal': () => closeWrappedModal(),
@@ -13816,6 +14611,12 @@ window.closeListModal = closeListModal;
 window.renameSelectedList = renameSelectedList;
 window.deleteSelectedList = deleteSelectedList;
 window.exportSelectedList = exportSelectedList;
+window.shareSelectedList = shareSelectedList;
+window.openSharedListImportPrompt = openSharedListImportPrompt;
+window.closeSharedListModal = closeSharedListModal;
+window.submitSharedListPromptInput = submitSharedListPromptInput;
+window.handleSharedListFileSelect = handleSharedListFileSelect;
+window.confirmImportSharedList = confirmImportSharedList;
 window.removeItemFromList = removeItemFromList;
 window.openDetailFromList = openDetailFromList;
 window.onListItemClick = onListItemClick;
@@ -13859,6 +14660,7 @@ window.openDetailFromSelectorModal = openDetailFromSelectorModal;
 window.discardFromSelectorModal = discardFromSelectorModal;
 window.dismissSelectorWinnerToast = closeSelectorWinnerModal;
 window.toggleSelectorSuggestions = toggleSelectorSuggestions;
+window.toggleSelectorRecSuggestions = toggleSelectorRecSuggestions;
 window.onSelectorSearchInput = onSelectorSearchInput;
 window.clearSelectorSearch = clearSelectorSearch;
 window.addToSelectorFromSearch = addToSelectorFromSearch;

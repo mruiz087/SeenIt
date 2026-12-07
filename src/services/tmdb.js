@@ -1292,7 +1292,7 @@ function normalizeTVData(data) {
             id_tmdb: item.id,
             titulo: item.title || item.name,
             portada: getImageUrl(item.poster_path, 'w342'),
-            tipo: item.media_type === 'tv' ? 'tv' : 'movie',
+            tipo: item.media_type === 'movie' ? 'movie' : 'tv',
         })),
         temporadas: seasons.map(s => ({
             numero: s.season_number,

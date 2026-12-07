@@ -274,7 +274,10 @@
                     <section class="tvst-lists-section">
                         <div class="tvst-lists-header">
                             <h2 class="tvst-lists-title">Listas</h2>
-                            <button type="button" class="tvst-lists-create" onclick="createProfileList()">+ Crear lista</button>
+                            <div class="tvst-lists-header-actions">
+                                <button type="button" class="tvst-lists-import-btn" onclick="openSharedListImportPrompt('tv')">Importar</button>
+                                <button type="button" class="tvst-lists-create" onclick="createProfileList()">+ Crear lista</button>
+                            </div>
                         </div>
                         <div id="profile-series-lists" class="tvst-lists-banners"></div>
                     </section>
@@ -366,7 +369,10 @@
                     <section class="tvst-lists-section">
                         <div class="tvst-lists-header">
                             <h2 class="tvst-lists-title">Listas</h2>
-                            <button type="button" class="tvst-lists-create" onclick="createProfileList()">+ Crear lista</button>
+                            <div class="tvst-lists-header-actions">
+                                <button type="button" class="tvst-lists-import-btn" onclick="openSharedListImportPrompt('movie')">Importar</button>
+                                <button type="button" class="tvst-lists-create" onclick="createProfileList()">+ Crear lista</button>
+                            </div>
                         </div>
                         <div id="profile-movies-lists" class="tvst-lists-banners"></div>
                     </section>
@@ -433,7 +439,10 @@
                             <div class="tvst-picker-add-inline">
                                 <div class="tvst-picker-section-head">
                                     <h3 class="tvst-picker-section-title">Añadir opciones</h3>
-                                    <button type="button" id="picker-quick-library-btn" class="tvst-picker-link-btn" onclick="toggleSelectorSuggestions()">Desde mi lista</button>
+                                    <div class="tvst-picker-quick-actions">
+                                        <button type="button" id="picker-quick-recs-btn" class="tvst-picker-link-btn" onclick="toggleSelectorRecSuggestions()">Recomendadas</button>
+                                        <button type="button" id="picker-quick-library-btn" class="tvst-picker-link-btn" onclick="toggleSelectorSuggestions()">Desde mi lista</button>
+                                    </div>
                                 </div>
                                 <div class="tvst-profile-search-wrap tvst-picker-search-wrap">
                                     <svg class="tvst-profile-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -978,6 +987,7 @@
                         </select>
                     </div>
                     <div class="tvst-list-modal-actions">
+                        <button type="button" class="tvst-list-action-btn" onclick="shareSelectedList()">Compartir enlace</button>
                         <button type="button" class="tvst-list-action-btn" onclick="exportSelectedList()">Exportar JSON</button>
                         <button type="button" class="tvst-list-action-btn" id="list-cover-btn" onclick="toggleListCoverPickMode()">Cambiar portada</button>
                         <button type="button" class="tvst-list-action-btn" onclick="renameSelectedList()">Renombrar</button>
@@ -986,6 +996,22 @@
                 </header>
                 <p id="list-cover-hint" class="tvst-list-cover-hint hidden">Elige un póster para usarlo como banner</p>
                 <div id="list-modal-grid" class="tvst-list-modal-grid"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal previsualizar / importar lista compartida -->
+    <div id="shared-list-modal" class="tvst-modal tvst-modal-elevated hidden" role="dialog" aria-modal="true" aria-labelledby="shared-list-modal-title">
+        <div class="tvst-modal-backdrop" onclick="closeSharedListModal()"></div>
+        <div class="tvst-modal-sheet tvst-shared-list-sheet">
+            <div class="tvst-modal-scroll">
+                <header class="tvst-list-modal-header">
+                    <button type="button" class="tvst-hero-close" onclick="closeSharedListModal()" aria-label="Cerrar">
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <h2 id="shared-list-modal-title" class="tvst-list-modal-title">Importar lista</h2>
+                </header>
+                <div id="shared-list-modal-content" class="tvst-shared-list-content"></div>
             </div>
         </div>
     </div>
