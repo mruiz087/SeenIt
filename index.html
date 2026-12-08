@@ -839,7 +839,6 @@
                     <div class="tvst-hero-fade"></div>
                     <div class="tvst-hero-footer">
                         <div class="tvst-hero-text">
-                            <div id="modal-hero-tmdb-rating" class="tvst-hero-tmdb-rating hidden"></div>
                             <div class="tvst-hero-title-row">
                                 <h2 id="modal-title" class="tvst-hero-title">Título</h2>
                                 <div id="modal-hero-progress-label" class="tvst-hero-pct">0%</div>
@@ -847,17 +846,20 @@
                             <div class="tvst-hero-progress-track">
                                 <div id="modal-hero-progress" class="tvst-hero-progress-fill" style="width:0%"></div>
                             </div>
-                            <div class="tvst-hero-meta-row">
-                                <p id="modal-hero-meta" class="tvst-hero-meta"></p>
-                                <span id="modal-hero-status" class="tvst-hero-status-badge hidden"></span>
-                            </div>
-                            <p id="modal-hero-genres" class="tvst-hero-genres hidden"></p>
-                            <div class="tvst-hero-sub-row">
-                                <p id="modal-hero-remaining" class="tvst-hero-remaining hidden"></p>
-                                <button type="button" id="modal-hero-trailer-btn" class="tvst-hero-trailer-btn hidden" onclick="jumpToDetailTrailer()">
-                                    <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-                                    <span>Ver tráiler</span>
-                                </button>
+                            <div class="tvst-hero-details-grid">
+                                <div class="tvst-hero-details-left">
+                                    <p id="modal-hero-meta" class="tvst-hero-meta"></p>
+                                    <p id="modal-hero-genres" class="tvst-hero-genres hidden"></p>
+                                    <p id="modal-hero-remaining" class="tvst-hero-remaining hidden"></p>
+                                    <button type="button" id="modal-hero-trailer-btn" class="tvst-hero-trailer-btn hidden" onclick="jumpToDetailTrailer()">
+                                        <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                                        <span>Ver tráiler</span>
+                                    </button>
+                                </div>
+                                <div class="tvst-hero-details-right">
+                                    <span id="modal-hero-status" class="tvst-hero-status-badge hidden"></span>
+                                    <div id="modal-hero-tmdb-rating" class="tvst-hero-tmdb-rating hidden"></div>
+                                </div>
                             </div>
                         </div>
                     </div>

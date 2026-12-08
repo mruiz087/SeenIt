@@ -2398,11 +2398,42 @@ test.describe('SeenIt smoke E2E flow', () => {
         await page.goto('/');
         await page.locator('#btn-drive-gate-local').click();
 
-        // 1. Ficha muestra géneros en cabecera pero NO debajo de la descripción
+        // 1. Ficha muestra géneros en cabecera pero NO debajo de la descripción, y en móvil la nota TMDB va bajo el estado a la derecha sin solapar el botón de cerrar
         await page.locator('.tvst-bottom-nav-btn[data-tab="profile"]').click();
+        await page.setViewportSize({ width: 375, height: 812 });
         await page.locator('.profile-card[data-profile-card="tv:1396"]').click();
         await expect(page.locator('#modal-hero-genres')).toHaveText('Drama · Crimen');
         await expect(page.locator('#detail-info-panel .tvst-info-genres-tags')).toHaveCount(0);
+        const heroLayoutCheck = await page.evaluate(() => {
+            const closeBtn = document.querySelector('#detail-modal .tvst-hero-close');
+            const ratingEl = document.getElementById('modal-hero-tmdb-rating');
+            const statusEl = document.getElementById('modal-hero-status');
+            const genresEl = document.getElementById('modal-hero-genres');
+            if (!closeBtn || !ratingEl || !statusEl || !genresEl) return { ok: false, reason: 'missing-el' };
+            const closeRect = closeBtn.getBoundingClientRect();
+            const ratingRect = ratingEl.getBoundingClientRect();
+            const statusRect = statusEl.getBoundingClientRect();
+            const genresRect = genresEl.getBoundingClientRect();
+            const overlapsClose = !(
+                ratingRect.right <= closeRect.left ||
+                ratingRect.left >= closeRect.right ||
+                ratingRect.bottom <= closeRect.top ||
+                ratingRect.top >= closeRect.bottom
+            );
+            return {
+                ok: !overlapsClose
+                    && ratingRect.top >= statusRect.bottom - 1
+                    && ratingRect.left > genresRect.left
+                    && statusRect.left > genresRect.left,
+                overlapsClose,
+                ratingTop: ratingRect.top,
+                statusBottom: statusRect.bottom,
+                ratingLeft: ratingRect.left,
+                genresLeft: genresRect.left,
+            };
+        });
+        expect(heroLayoutCheck.ok).toBe(true);
+        await page.setViewportSize({ width: 1280, height: 720 });
         await page.locator('#detail-modal .tvst-hero-close').click();
 
         // 2. Explorar muestra «Para ti en tus plataformas» DEBAJO de «Tendencias hoy» y filtrando realmente por plataformas del usuario

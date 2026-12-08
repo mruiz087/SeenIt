@@ -10776,9 +10776,14 @@ function renderTrendingShowcase(items, { mediaType = 'tv' } = {}) {
 
 const forYouFetchInflight = { tv: null, movie: null };
 
-function getForYouCacheSignature(mediaType = 'tv') {
+function getForYouPlatformSignature(mediaType = 'tv') {
+    const type = mediaType === 'movie' ? 'movie' : 'tv';
     const subs = (getPreferences().mySubscriptions || []).join(',');
-    return `${mediaType}:${AppState.libraryRevision}:${subs}:${getPreferredProviderCountry()}`;
+    return `${type}:${subs}:${getPreferredProviderCountry()}`;
+}
+
+function getForYouCacheSignature(mediaType = 'tv') {
+    return `${getForYouPlatformSignature(mediaType)}:${AppState.libraryRevision}`;
 }
 
 async function ensureForYouDiscoverPool(mediaType = 'tv') {
@@ -10788,6 +10793,7 @@ async function ensureForYouDiscoverPool(mediaType = 'tv') {
     }
 
     const sig = getForYouCacheSignature(type);
+    const platformSig = getForYouPlatformSignature(type);
     if (AppState.forYouCache?.[type]?.sig === sig) {
         return false;
     }
@@ -10795,7 +10801,7 @@ async function ensureForYouDiscoverPool(mediaType = 'tv') {
     const tasteProfile = buildUserTasteProfile(AppState.movies, AppState.shows, type);
     const subs = getPreferences().mySubscriptions || [];
     if (!tasteProfile.hasSignals && !subs.length) {
-        AppState.forYouCache[type] = { sig, items: [], discoverCameFromUserSubs: false };
+        AppState.forYouCache[type] = { sig, platformSig, items: [], discoverCameFromUserSubs: false };
         return false;
     }
 
@@ -10815,7 +10821,7 @@ async function ensureForYouDiscoverPool(mediaType = 'tv') {
                     if (!AppState.forYouCache || typeof AppState.forYouCache !== 'object') {
                         AppState.forYouCache = { tv: null, movie: null };
                     }
-                    AppState.forYouCache[type] = { sig, items: [], discoverCameFromUserSubs: false };
+                    AppState.forYouCache[type] = { sig: getForYouCacheSignature(type), platformSig, items: [], discoverCameFromUserSubs: false };
                     return true;
                 }
             }
@@ -10890,7 +10896,8 @@ async function ensureForYouDiscoverPool(mediaType = 'tv') {
                 AppState.forYouCache = { tv: null, movie: null };
             }
             AppState.forYouCache[type] = {
-                sig,
+                sig: getForYouCacheSignature(type),
+                platformSig,
                 items: merged,
                 discoverCameFromUserSubs: providerIds.length > 0,
             };
@@ -10911,8 +10918,8 @@ function getExploreForYouRecommendations(mediaType = 'tv', { limit = 12 } = {}) 
     const subs = getPreferences().mySubscriptions || [];
     if (!tasteProfile.hasSignals && !subs.length) return [];
 
-    const sig = getForYouCacheSignature(type);
-    const validCache = AppState.forYouCache?.[type]?.sig === sig ? AppState.forYouCache[type] : null;
+    const platformSig = getForYouPlatformSignature(type);
+    const validCache = AppState.forYouCache?.[type]?.platformSig === platformSig ? AppState.forYouCache[type] : null;
     const excludedIds = buildExcludedIdSet(AppState.movies, AppState.shows, AppState.deletedIds, type);
     const rawPool = [
         ...(validCache?.items || []),

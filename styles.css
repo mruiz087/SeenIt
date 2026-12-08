@@ -2287,7 +2287,7 @@ summary:focus-visible,
     background: var(--tvst-subtle-fill-hover);
 }
 
-.tvst-detail-hero.is-skeleton .tvst-hero-meta-row::before {
+.tvst-detail-hero.is-skeleton .tvst-hero-details-left::before {
     content: "";
     display: block;
     width: 42%;
@@ -2622,6 +2622,7 @@ summary:focus-visible,
 .tvst-detail-hero {
     position: relative;
     min-height: 15.5rem;
+    padding-top: 4.15rem;
     background: var(--tvst-hero-backdrop-bg) center / cover no-repeat;
     display: flex;
     flex-direction: column;
@@ -3333,20 +3334,36 @@ summary:focus-visible,
     margin: 0;
     font-size: 0.82rem;
     color: var(--tvst-text-secondary);
-    flex: 1;
     min-width: 0;
 }
 
-.tvst-hero-meta-row {
+.tvst-hero-details-grid {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
-    margin-top: 0.5rem;
+    margin-top: 0.55rem;
+}
+
+.tvst-hero-details-left {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.32rem;
+}
+
+.tvst-hero-details-right {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.45rem;
 }
 
 .tvst-hero-genres {
-    margin: 0.32rem 0 0;
+    margin: 0;
     font-size: 0.78rem;
     font-weight: 500;
     line-height: 1.35;
@@ -3359,7 +3376,7 @@ summary:focus-visible,
 }
 
 .tvst-hero-remaining {
-    margin: 0.38rem 0 0;
+    margin: 0;
     font-size: 0.74rem;
     font-weight: 700;
     color: var(--tvst-accent);
@@ -6439,20 +6456,8 @@ html[data-color-mode="light"] .tvst-switch-thumb {
 .tab-content.hidden { display: none !important; }
 
 /* ── Detail Trailer ── */
-.tvst-hero-sub-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.42rem;
-}
-
-.tvst-hero-sub-row .tvst-hero-remaining {
-    margin: 0;
-}
-
 .tvst-hero-trailer-btn {
+    margin-top: 0.08rem;
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -12286,7 +12291,8 @@ html[data-color-mode="light"] .tvst-epchart-dot-sample.is-masked {
 .tvst-hero-tmdb-rating {
     display: flex;
     align-items: center;
-    margin-bottom: 0.55rem;
+    justify-content: flex-end;
+    margin: 0;
 }
 
 .tvst-hero-tmdb-rating.hidden {
@@ -12304,9 +12310,9 @@ html[data-color-mode="light"] .tvst-epchart-dot-sample.is-masked {
 }
 
 .tvst-tmdb-ring-card.is-hero {
-    gap: 0.58rem;
-    padding: 0.34rem 0.72rem 0.34rem 0.38rem;
-    border-radius: 0.75rem;
+    gap: 0.48rem;
+    padding: 0.28rem 0.6rem 0.28rem 0.32rem;
+    border-radius: 0.72rem;
     border: 1px solid var(--tvst-hero-ring-border);
     background: var(--tvst-hero-ring-bg);
     box-shadow: var(--tvst-hero-ring-shadow);
@@ -12324,8 +12330,21 @@ html[data-color-mode="light"] .tvst-epchart-dot-sample.is-masked {
 }
 
 .tvst-tmdb-ring-card.is-hero .tvst-tmdb-ring {
-    width: 2.65rem;
-    height: 2.65rem;
+    width: 2.35rem;
+    height: 2.35rem;
+}
+
+@media (min-width: 768px) {
+    .tvst-tmdb-ring-card.is-hero {
+        gap: 0.58rem;
+        padding: 0.34rem 0.72rem 0.34rem 0.38rem;
+        border-radius: 0.75rem;
+    }
+
+    .tvst-tmdb-ring-card.is-hero .tvst-tmdb-ring {
+        width: 2.65rem;
+        height: 2.65rem;
+    }
 }
 
 .tvst-tmdb-ring.is-high { --ring-color: #22c55e; }
